@@ -210,7 +210,7 @@ class DriverCard(c: Context) : LinearLayout(c) {
             for (i in 0 until 5) {
                 val d = days.getOrNull(i)
                 hourNames[i].text = d?.name ?: ""; hourIcons[i].text = d?.icon ?: ""
-                hourTemps[i].text = d?.let { "${it.high}° ${it.low}°" } ?: "—"  // no forecast yet: dashes, not an empty card; hourRain[i].text = ""
+                hourTemps[i].text = d?.let { "${it.high}° ${it.low}°" } ?: "—"; hourRain[i].text = ""  // no forecast yet: dashes, not an empty card
             }
             return
         }

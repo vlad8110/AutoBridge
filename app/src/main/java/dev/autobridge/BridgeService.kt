@@ -293,10 +293,10 @@ class BridgeService : Service() {
         var wait = 10_000L
         while (running) {
             val ip = phoneIp
-            if (prefs.wifi() == null || (ip != null && ip != checkedIp)) {
+            if (prefs.wifi() == null || (ip != null && "$ip/$sessionId" != checkedIp)) {
                 // No phone app answered: ask less often (up to every 2 min), since each ask tries the whole hotspot.
                 val answered = runCatching { checkWifi(quiet = true) }.getOrDefault(false)
-                if (answered && ip != null) checkedIp = ip
+                if (answered && ip != null) checkedIp = "$ip/$sessionId"  // again each connection: a phone app update keeps its address
                 wait = if (answered) 10_000L else minOf(wait * 2, 120_000L)
             } else wait = 10_000L
             Thread.sleep(wait)
@@ -321,6 +321,7 @@ class BridgeService : Service() {
         val signedOnly = Wireless.signedOnly(saved != null, s.pairedByCode)
         val code = s.pairCode
         val replies = java.util.concurrent.ConcurrentHashMap<Socket, String>()
+        val signedBy = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()  // answers proved with the pairing code
         val ask = { so: Socket ->
             so.soTimeout = 5000
             val nonce = Pairing.nonce()
@@ -328,24 +329,35 @@ class BridgeService : Service() {
             // At most 1 KB (a real answer is under 250 bytes): a device on the hotspot that never stops sending can't fill memory.
             val buf = ByteArray(1024); var n = 0; val input = so.getInputStream()
             val end = android.os.SystemClock.elapsedRealtime() + 5000  // and 5 s in all: a byte every 4.9 s can't hold the check
-            while (n < buf.size && android.os.SystemClock.elapsedRealtime() < end) { val r = input.read(buf, n, buf.size - n); if (r < 0) break; n += r }
+            while (n < buf.size) {
+                val left = end - android.os.SystemClock.elapsedRealtime()
+                if (left <= 0) break
+                so.soTimeout = left.toInt()  // each read waits only for what's left, so 5 s really is the limit
+                val r = try { input.read(buf, n, buf.size - n) } catch (_: java.net.SocketTimeoutException) { break }
+                if (r < 0) break; n += r
+            }
             val (body, signed) = Pairing.checkSetup(code, nonce, buf.decodeToString(0, n))
+            if (signed) signedBy += so
             (signed || !signedOnly).also { if (it) replies[so] = body }
         }
         val pool = java.util.concurrent.Executors.newFixedThreadPool(64)
+        var signedReply: String? = null
         val reply = try {
             val known = phoneIp?.let { ip -> Socket().let { so ->
                 try { so.bind(InetSocketAddress(car, 0)); so.connect(InetSocketAddress(ip, Wireless.PHONE_SETUP_PORT), 700); so.takeIf { ask(it) } ?: run { so.close(); null } }
                 catch (_: IOException) { so.close(); null } } }
-            (known ?: sweep(pool, car, Wireless.PHONE_SETUP_PORT) { ask(it) })?.use { replies[it] }
+            (known ?: sweep(pool, car, Wireless.PHONE_SETUP_PORT) { ask(it) })?.use { so -> replies[so]?.also { if (so in signedBy) signedReply = it } }
         } finally { pool.shutdownNow() }
-        reply?.let(Wireless::phoneVersion)?.let { s.phoneVersion = it }
+        // Only a signed answer can say which phone app this is (any hotspot device could claim "right pair");
+        // one without a version line is an older phone app, so the saved one is cleared.
+        signedReply?.let { s.phoneVersion = Wireless.phoneVersion(it) ?: "" }
         if (reply == null && quiet) return false
         val (found, checked) = Wireless.checkSetup(reply, saved)
             .let { if (reply == null && signedOnly) it.first to "Wi-Fi check: no answer signed with this truck's pairing code. Is AutoBridge Phone open on the hotspot, with the pairing code (Settings) typed in?" else it }
         val fix = found?.takeIf { Wireless.mayChange(quiet, saved != null, s.pairedByCode) }
         val message = if (found != null && fix == null && saved != null)
-            "Wi-Fi check: the hotspot ${Wireless.differences(found, saved).joinToString(" and ")} on your phone differs from the truck's; tap TEST in settings to use the phone's"
+            "Wi-Fi check: the hotspot ${Wireless.differences(found, saved).joinToString(" and ")} on your phone differs from the truck's; " +
+                if (s.pairedByCode) "tap TEST in settings to use the phone's" else "type this truck's pairing code into AutoBridge Phone, then TEST, or fix it with Edit"
         else checked
         fix?.let { s.ssid = it.ssid; s.password = it.password; s.bssid = it.bssid }
         // TEST always reports. On its own, a working truck only speaks when it fixed something, and a new truck
@@ -602,16 +614,18 @@ class BridgeService : Service() {
     }
 
     /** Saves a log file on the phone, over the hotspot. [auto]: after a failure, at most every 2 min. */
-    fun sendLogs(reason: String, auto: Boolean = false) {
+    /** Returns why nothing was sent (Settings shows it, since it covers the log), or null once a log is on its way. */
+    fun sendLogs(reason: String, auto: Boolean = false): String? {
         // Owed first: the 2-min limit below, a missing phone or the truck shutting down mid-build must not lose the drive's log.
         if (auto) Settings(this).logOwed = true
         val now = System.currentTimeMillis()
-        if (auto && now - lastAutoLog < 120_000) return
+        if (auto && now - lastAutoLog < 120_000) return null
         if (auto) lastAutoLog = now
-        val ip = phoneIp ?: return say("No phone found yet, so logs can't be sent")
-        if (sealCode() == null) return say(NEED_CODE)
-        if (!logBusy.compareAndSet(false, true)) return  // one is already on its way
+        val ip = phoneIp ?: return "No phone found yet, so logs can't be sent".also { say(it) }
+        if (sealCode() == null) return NEED_CODE.also { say(it) }
+        if (!logBusy.compareAndSet(false, true)) return "A log is already on its way to the phone"
         thread(name = "ab-logs") { try { sendLogsNow(reason, ip) } finally { logBusy.set(false) } }
+        return null
     }
 
     private fun sendLogsNow(reason: String, ip: String) {

@@ -415,7 +415,7 @@ class TruckBar(context: Context) : FrameLayout(context) {
         private val tick = Runnable { invalidate() }
         fun set(s: Int) {
             if (s == state) return
-            state = s; contentDescription = "Charge port ${WORDS[s].lowercase()}. Opens AutoBridge settings"; invalidate()
+            state = s; contentDescription = "Charge port ${WORDS[s].lowercase()}. Opens AutoBridge settings, or the equalizer presets while driving"; invalidate()
         }
         override fun draw320(c: Canvas) {
             tile(c)
@@ -497,7 +497,7 @@ class TruckBar(context: Context) : FrameLayout(context) {
         private var per: Float? = null; private var dist = ""; private var wh = 0f; private var miles = true
         fun set(p: Float?, d: String, w: Float, m: Boolean) {
             if (p == per && d == dist && (w / 100).toInt() == (wh / 100).toInt() && m == miles) return
-            per = p; dist = d; wh = w; miles = m; contentDescription = "Trip $d, ${"%.1f".format(p ?: 0f)} ${if (m) "miles" else "kilometres"} per kilowatt hour. Opens AutoBridge settings"; invalidate()
+            per = p; dist = d; wh = w; miles = m; contentDescription = "Trip $d, ${"%.1f".format(p ?: 0f)} ${if (m) "miles" else "kilometres"} per kilowatt hour. Opens AutoBridge settings, or the equalizer presets while driving"; invalidate()
         }
         override fun draw320(c: Canvas) {
             gauge(c, per?.div(SCALE), MINT)

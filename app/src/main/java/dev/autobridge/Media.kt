@@ -311,6 +311,8 @@ class AudioOut(private val audio: AudioManager, private val onFocusLost: () -> U
         focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(attrs)
             .setAcceptsDelayedFocusGain(true)
             .setOnAudioFocusChangeListener { change ->
+                // A late call after the session gave focus back: nothing to quiet (and no player to start again).
+                if (synchronized(this) { focus } == null) return@setOnAudioFocusChangeListener
                 // The truck doesn't silence the app that lost the speakers: that's on us, or both play at once.
                 when (change) {
                     // Lost for good (FM, another music app): quiet now, pause the phone, and ask again at the next song.
@@ -321,14 +323,17 @@ class AudioOut(private val audio: AudioManager, private val onFocusLost: () -> U
                 }
             }.build().let { r ->
                 when (audio.requestAudioFocus(r)) {
-                    AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> { music(mute = false); r }
-                    AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> { music(mute = true); r }  // sound once GAIN comes
-                    else -> { music(mute = true); null }  // refused: stay quiet, ask again next time
+                    AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> { refusedAt = 0; music(mute = false); r }
+                    AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> { refusedAt = 0; music(mute = true); r }  // sound once GAIN comes
+                    // Refused: stay quiet; music already playing asks again every 2 s ([write]), not just at the next song.
+                    else -> { refusedAt = System.currentTimeMillis(); music(mute = true); null }
                 }
             }
     }
 
     private fun music(mute: Boolean) = player(0).mute(mute)
+    /** When the truck last refused the speakers (0: not refused). A loss for good doesn't set it: that stays quiet. */
+    @Volatile private var refusedAt = 0L
 
     /** Start/stop from the phone. Players stay open between sounds; voice and system sounds pause when stopped. */
     fun state(stream: Int, playing: Boolean) {
@@ -337,7 +342,10 @@ class AudioOut(private val audio: AudioManager, private val onFocusLost: () -> U
     }
 
     /** Called on the connection thread; only queues the samples. */
-    fun write(stream: Int, pcm: ByteArray) = player(stream).offer(pcm)
+    fun write(stream: Int, pcm: ByteArray) {
+        if (stream == 0 && refusedAt != 0L && System.currentTimeMillis() - refusedAt > 2000) holdFocus()
+        player(stream).offer(pcm)
+    }
 
     @Synchronized private fun player(stream: Int) = players[stream] ?: Player(streams[stream]).also { players[stream] = it }
 
