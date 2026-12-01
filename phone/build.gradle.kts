@@ -18,7 +18,8 @@ android {
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("versionName") as String?) ?: "0.1.0"
         // The day it was built, shown beside the version in Settings (the release date).
-        buildConfigField("String", "RELEASE_DATE", "\"${LocalDate.now()}\"")
+        // Passed like the version (-PreleaseDate=2026-12-01): a cached build configuration can't keep an old day.
+        buildConfigField("String", "RELEASE_DATE", "\"${(findProperty("releaseDate") as String?) ?: LocalDate.now()}\"")
     }
 
     // Same env-var signing as the car app; no secret lives in the repo.

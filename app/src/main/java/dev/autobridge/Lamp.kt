@@ -69,6 +69,8 @@ class LampDrawable(private val cut: Float, private val k: Float) : Drawable() {
         set(v) { if (field != v) { field = v; invalidateSelf() } }
     var strip = true
         set(v) { if (field != v) { field = v; invalidateSelf() } }
+    /** An on/off switch (not a momentary action): under the film it keeps a faint bar when off. */
+    var switch = false
     var top: IntArray? = null
         set(v) { if (!(field contentEquals v)) { field = v; invalidateSelf() } }
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -86,11 +88,12 @@ class LampDrawable(private val cut: Float, private val k: Float) : Drawable() {
         val b = bounds
         shape.bounds = b; shape.draw(c)
         // Under the black film (dulled) an off lamp draws nothing: "bar or no bar" reads at a glance, dull red on dark didn't.
-        if (strip && (on || onColor == LAMP_ON)) {
+        // A switch keeps a faint grey bar when off, so it still reads as a switch; an action button shows none.
+        if (strip && (on || onColor == LAMP_ON || switch)) {
             val inset = if (lampShare > 0f) b.width() * (1 - lampShare) / 2 else 12 * k
             lamp.set(b.left + inset, b.bottom - 16 * k, b.right - inset, b.bottom - 11 * k)
             if (on && onColor == LAMP_ON) { glow.color = 0x66FF2A45; c.drawRoundRect(lamp, 2.5f * k, 2.5f * k, glow) }
-            val color = if (on) onColor else LAMP_OFF
+            val color = if (on) onColor else if (onColor == LAMP_ON) LAMP_OFF else OUTLINE_DULL
             if (color != shaded) {  // a real lamp dims where its curved lens turns away at each end
                 val dim = (color and 0xFFFFFF) or 0x55000000
                 p.shader = LinearGradient(0f, 0f, 1f, 0f, intArrayOf(dim, color, color, dim), floatArrayOf(0f, 0.2f, 0.8f, 1f), Shader.TileMode.CLAMP)
@@ -129,7 +132,7 @@ object Lamp {
      */
     @SuppressLint("ClickableViewAccessibility")  // the listener only animates; clicks still go through
     fun style(v: View, k: Float, cut: Float, momentary: Boolean = true): LampDrawable {
-        val d = LampDrawable(cut, k)
+        val d = LampDrawable(cut, k).also { it.switch = !momentary }
         v.background = d
         val off = Runnable { d.on = false }
         v.setOnTouchListener { view, e ->
@@ -186,7 +189,8 @@ object Lamp {
  * Forget. [onOk] returns true to close it, false to keep it open (for example to show an error).
  */
 object TruckDialog {
-    fun show(c: Context, title: String, message: String, body: View? = null, ok: String, width: Int = 1560, onOk: () -> Boolean): Dialog {
+    /** [cancel] null: only [ok] (a notice, where Cancel would read as "undo"). */
+    fun show(c: Context, title: String, message: String, body: View? = null, ok: String, width: Int = 1560, cancel: String? = "Cancel", onOk: () -> Boolean): Dialog {
         val k = dialogScale(c)
         fun px(v: Int) = (v * k).roundToInt()
         val d = Dialog(c)
@@ -202,8 +206,10 @@ object TruckDialog {
             body?.let { addView(it, LinearLayout.LayoutParams(-1, -2)) }
             addView(LinearLayout(c).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                addView(if (gm) Gm.item(c, k, null, "Cancel", 40f) { d.dismiss() } else Lamp.button(c, k, "Cancel", 36f) { d.dismiss() },
-                    LinearLayout.LayoutParams(-2, if (gm) -2 else px(120)))
+                cancel?.let { label ->
+                    addView(if (gm) Gm.item(c, k, null, label, 40f) { d.dismiss() } else Lamp.button(c, k, label, 36f) { d.dismiss() },
+                        LinearLayout.LayoutParams(-2, if (gm) -2 else px(120)))
+                }
                 addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
                 addView(if (gm) Gm.item(c, k, null, ok, 40f) { if (onOk()) d.dismiss() }.apply { lit = true } else Lamp.button(c, k, ok, 36f, bold = true) { if (onOk()) d.dismiss() },
                     LinearLayout.LayoutParams(-2, if (gm) -2 else px(120)))

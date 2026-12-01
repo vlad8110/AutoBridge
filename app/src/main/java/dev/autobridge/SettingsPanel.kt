@@ -149,7 +149,7 @@ class SettingsPanel(
                     DriverMap.setTurnArrows(context, !it)
                     // GM picks which app owns the driver display when the screen starts up.
                     // Something to do, not just news: a box that stays until it's read.
-                    if (it) TruckDialog.show(context, "Driver map on", "Once, while parked: hold End Call about 30 s to restart the truck's screen.", ok = "Got it") { true }
+                    if (it) driverMapBox = TruckDialog.show(context, "Driver map on", "Once, while parked: hold End Call about 30 s to restart the truck's screen.", ok = "Got it", cancel = null) { true }
                     else toast("Driver map off. GM's turn arrows come back after the truck's screen restarts.")
                 }))
             // Android Auto's density, kept separately for each truck bar / status bar combination.
@@ -171,7 +171,7 @@ class SettingsPanel(
                     VoiceAssistant.picker(context)?.let { runCatching { context.startActivity(it) } } ?: toast("This truck has no assistant setting")
                 }), LinearLayout.LayoutParams(0, -2, 1f))
                 addView(row(text(40f).apply { text = "Send log" }, text(26f, MUTED).apply { text = "To the phone" }, button("Send") {
-                    BridgeService.instance?.sendLogs("settings") ?: toast("AutoBridge isn't running yet")
+                    sendLog()
                 }), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(22) })
             })
         }
@@ -259,7 +259,7 @@ class SettingsPanel(
                 Gm.item(context, k, Gm.Icon.MIC, "Voice", 40f, 92) {
                     VoiceAssistant.picker(context)?.let { runCatching { context.startActivity(it) } } ?: toast("This truck has no assistant setting")
                 },
-                Gm.item(context, k, Gm.Icon.LOG, "Send Log", 40f, 92) { BridgeService.instance?.sendLogs("settings") ?: toast("AutoBridge isn't running yet") },
+                Gm.item(context, k, Gm.Icon.LOG, "Send Log", 40f, 92) { sendLog() },
                 Gm.item(context, k, Gm.Icon.POWER, "Force Close", 40f, 92) { confirmExit() }.apply {
                     contentDescription = "Force close AutoBridge and Android Auto until you open it again"
                 },
@@ -335,7 +335,17 @@ class SettingsPanel(
      *  without the restart a shape change needs (that waits for the next close, or the next connection). */
     fun movingChanged() {
         eqPanel.refresh()
+        if (locked()) { driverMapBox?.dismiss(); driverMapBox = null }  // a parked-only reminder: never over the map while driving
         if (locked() && visibility == VISIBLE && eqPanel.visibility != VISIBLE) { visibility = GONE; onClosed() }  // the EQ stays, presets only
+    }
+
+    /** Driver map's "hold End Call" reminder, kept so driving off can close it. */
+    private var driverMapBox: android.app.Dialog? = null
+
+    /** Settings covers the start screen's log, so a log that couldn't be sent says why here. */
+    private fun sendLog() {
+        val b = BridgeService.instance ?: return toast("AutoBridge isn't running yet")
+        b.sendLogs("settings")?.let(toast)
     }
 
     /** See [EqPanel.shown]. */

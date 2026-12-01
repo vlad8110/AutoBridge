@@ -62,7 +62,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         truckBar.onWeather = { weatherCard.open(BridgeService.latestTruck) }  // hold P: only where the bar shows (tall screens)
         // While Android Auto comes up: the phone, the truck and one rolling step card, with the status lines underneath.
         panel = StartScreen(this, onSettings = { settingsPanel.open() },
-            onLog = { BridgeService.instance?.sendLogs("startup") ?: show("AutoBridge isn't running yet") },
+            onLog = { BridgeService.instance?.let { it.sendLogs("startup"); Unit } ?: show("AutoBridge isn't running yet") },
             onRetry = { BridgeService.instance?.retry() ?: show("AutoBridge isn't running yet") })
         panel.covered = { settingsPanel.visibility == View.VISIBLE }
         settingsPanel.onClosed = { panel.uncovered() }
@@ -111,7 +111,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         ClusterNav.resumed(this)
         BridgeService.onVideoActive = { active ->
             panel.ready(active)
-            whatsNew()  // a connect or disconnect while parked: still shown, over Android Auto too
+            if (!active) whatsNew()  // not on connecting: that's when the driver reaches for Android Auto (resume covers it)
             // A moment to see Android Auto's badge turn blue and the truck's lights come on, then the picture.
             if (active) panel.postDelayed({ if (BridgeService.instance?.video != null) panel.visibility = View.GONE }, 800)
             else { panel.visibility = View.VISIBLE; applyBar() }
@@ -146,10 +146,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     private var resumed = false
 
-    /** What's new, a second later (a connect briefly ends the old session first), never over Settings or Weather. */
+    /** What's new, 5 s later (past Android Auto's connect, when the driver reaches for it), never over Settings or Weather. */
     private fun whatsNew() = root.postDelayed({
         if (resumed && settingsPanel.visibility != View.VISIBLE && weatherCard.visibility != View.VISIBLE) WhatsNew.maybeShow(this)
-    }, 1000)
+    }, 5000)
 
     /**
      * The Silverado EV declares its curved right edge (285 px, full height) a display cutout, so Android kept AutoBridge
