@@ -27,7 +27,7 @@ jobs:
       # The truck app's Kotlin and both apps' tests need no native libraries, so this check stays fast.
       - run: ./gradlew --no-configuration-cache :app:testDebugUnitTest :phone:testDebugUnitTest :app:compileDebugKotlin :phone:assembleDebug
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-reports
           path: '*/build/reports/tests/'
