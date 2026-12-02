@@ -84,5 +84,18 @@ class SetupMessageTest {
         org.junit.Assert.assertNull(WifiDetails.pick(hidden.copy(gateway = 0), last.copy(gateway = 0)))  // unknown router
         org.junit.Assert.assertNull(WifiDetails.pick(null, last))
         org.junit.Assert.assertNull(WifiDetails.pick(hidden, null))
+        // Two trucks' hotspots can share router address and channel: with both saved, don't guess which one this is.
+        org.junit.Assert.assertNull(WifiDetails.pick(hidden, last, trucks = 2))
+        assertEquals(shown, WifiDetails.pick(shown, last, trucks = 2))
+    }
+
+    @Test fun savedCodesStayFewEnoughForTheTrucksWiFiAnswer() {
+        assertEquals(listOf("A", "B"), WifiDetails.withCode(listOf("A"), "B"))
+        assertEquals(listOf("B", "A"), WifiDetails.withCode(listOf("A", "B"), "A"))  // typed again: newest, not twice
+        assertEquals(listOf("2", "3", "4", "5"), WifiDetails.withCode(listOf("1", "2", "3", "4"), "5"))
+        // The longest answer (32-letter name, 63-letter password, version line) with every code's proof fits in 1 KB.
+        val longest = WifiDetails("N".repeat(32), "02:1a:2b:3c:4d:5e", 5805).setupMessage("p".repeat(63)) + "PHONE-VERSION 0.8.61-dev 2026-12-02\n"
+        val codes = (1..WifiDetails.MAX_CODES).map { Pairing.newCode() }
+        org.junit.Assert.assertTrue(Pairing.signSetup(codes, Pairing.nonce(), longest).length <= 1024)
     }
 }
