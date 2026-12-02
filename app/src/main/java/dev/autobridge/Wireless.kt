@@ -44,7 +44,7 @@ object Wireless {
     fun phoneVersion(reply: String) = reply.lineSequence().firstOrNull { it.startsWith("PHONE-VERSION ") }?.removePrefix("PHONE-VERSION ")?.trim()?.takeIf { it.isNotEmpty() && it.length < 60 }
 
     /** The oldest phone app this truck app works fully with. Raise it whenever a release needs a new phone app. */
-    const val PHONE_NEEDED = "0.8.27"
+    const val PHONE_NEEDED = "0.8.30"
 
     /** True if phone app [version] is [PHONE_NEEDED] or newer (compares the numbers: 0.8.56 > 0.8.9). */
     fun rightPair(version: String, needed: String = PHONE_NEEDED): Boolean {
