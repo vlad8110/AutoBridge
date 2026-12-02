@@ -333,7 +333,8 @@ class BridgeService : Service() {
                 val left = end - android.os.SystemClock.elapsedRealtime()
                 if (left <= 0) break
                 so.soTimeout = left.toInt()  // each read waits only for what's left, so 5 s really is the limit
-                val r = try { input.read(buf, n, buf.size - n) } catch (_: java.net.SocketTimeoutException) { break }
+                // A timeout throws, as before: a device that goes quiet mid-answer is rejected, not taken at its partial reply.
+                val r = input.read(buf, n, buf.size - n)
                 if (r < 0) break; n += r
             }
             val (body, signed) = Pairing.checkSetup(code, nonce, buf.decodeToString(0, n))
