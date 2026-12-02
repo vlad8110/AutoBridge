@@ -26,6 +26,10 @@ object WhatsNew {
 
     /** Newest first; add each release at the top. Only the first two are shown, so older ones can go. */
     private val releases = listOf(
+        Release(80, "0.8.30", listOf(
+            Item(Gm.Icon.WIFI_CHECK, "One phone, several trucks",
+                "AutoBridge Phone keeps each truck's pairing code, so the same phone connects to each of your trucks without typing a code again."),
+        )),
         Release(79, "0.8.29", listOf(
             Item(Gm.Icon.STATUS, "Welcome and Read me",
                 "A first screen explains setup and each feature, with the driver's agreement. Settings' Read me opens it again."),
