@@ -93,7 +93,7 @@ class LampDrawable(private val cut: Float, private val k: Float) : Drawable() {
             val inset = if (lampShare > 0f) b.width() * (1 - lampShare) / 2 else 12 * k
             lamp.set(b.left + inset, b.bottom - 16 * k, b.right - inset, b.bottom - 11 * k)
             if (on && onColor == LAMP_ON) { glow.color = 0x66FF2A45; c.drawRoundRect(lamp, 2.5f * k, 2.5f * k, glow) }
-            val color = if (on) onColor else if (onColor == LAMP_ON) LAMP_OFF else OUTLINE_DULL
+            val color = if (on) onColor else if (onColor == LAMP_ON) LAMP_OFF else TOP_OFF
             if (color != shaded) {  // a real lamp dims where its curved lens turns away at each end
                 val dim = (color and 0xFFFFFF) or 0x55000000
                 p.shader = LinearGradient(0f, 0f, 1f, 0f, intArrayOf(dim, color, color, dim), floatArrayOf(0f, 0.2f, 0.8f, 1f), Shader.TileMode.CLAMP)

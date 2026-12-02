@@ -354,6 +354,7 @@ class AudioOut(private val audio: AudioManager, private val onFocusLost: () -> U
         players.forEachIndexed { i, p -> p?.close(); players[i] = null }
         focus?.let { audio.abandonAudioFocusRequest(it) }
         focus = null
+        refusedAt = 0  // a late packet after the session must not ask for the speakers again
     }
 }
 
