@@ -101,7 +101,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onResume() {
         super.onResume()
-        BridgeService.onStatus = { panel.status(it) }
+        BridgeService.onStatus = {
+            panel.status(it)
+            // How a log went is said once it's sent, after Send log returned: popped up over Settings, which covers these lines
+            // (not show(): the line is already in the start screen's log).
+            it.substringAfterLast('\n').let { l ->
+                if (settingsPanel.visibility == View.VISIBLE && (l.startsWith("Log saved") || l.startsWith("Couldn't send the log")))
+                    android.widget.Toast.makeText(this, l, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
         BridgeService.onTruck = { truckBar.show(it); settingsPanel.showTruck(it); weatherCard.truck(it) }
         BridgeService.capture = ::screenshot
         BridgeService.onMoving = { moving -> if (moving) { wifiDialog?.dismiss(); WhatsNew.hide() } else whatsNew(); settingsPanel.movingChanged(); dot.moving() }
@@ -111,7 +119,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         ClusterNav.resumed(this)
         BridgeService.onVideoActive = { active ->
             panel.ready(active)
-            if (!active) whatsNew()  // not on connecting: that's when the driver reaches for Android Auto (resume covers it)
+            // Not on connecting: that's when the driver reaches for Android Auto (resume covers it). A short drop's
+            // What's new is called off when the picture comes back within its 5 s.
+            if (active) root.removeCallbacks(showWhatsNew) else whatsNew()
             // A moment to see Android Auto's badge turn blue and the truck's lights come on, then the picture.
             if (active) panel.postDelayed({ if (BridgeService.instance?.video != null) panel.visibility = View.GONE }, 800)
             else { panel.visibility = View.VISIBLE; applyBar() }
@@ -147,9 +157,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private var resumed = false
 
     /** What's new, 5 s later (past Android Auto's connect, when the driver reaches for it), never over Settings or Weather. */
-    private fun whatsNew() = root.postDelayed({
+    private fun whatsNew() { root.removeCallbacks(showWhatsNew); root.postDelayed(showWhatsNew, 5000) }
+    private val showWhatsNew = Runnable {
         if (resumed && settingsPanel.visibility != View.VISIBLE && weatherCard.visibility != View.VISIBLE) WhatsNew.maybeShow(this)
-    }, 5000)
+    }
 
     /**
      * The Silverado EV declares its curved right edge (285 px, full height) a display cutout, so Android kept AutoBridge

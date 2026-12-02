@@ -338,7 +338,8 @@ class BridgeService : Service() {
             }
             val (body, signed) = Pairing.checkSetup(code, nonce, buf.decodeToString(0, n))
             if (signed) signedBy += so
-            (signed || !signedOnly).also { if (it) replies[so] = body }
+            // Nothing at all before the 5 s ran out is no answer, not an empty one.
+            (n > 0 && (signed || !signedOnly)).also { if (it) replies[so] = body }
         }
         val pool = java.util.concurrent.Executors.newFixedThreadPool(64)
         var signedReply: String? = null

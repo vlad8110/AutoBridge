@@ -150,6 +150,7 @@ class SettingsPanel(
                     // GM picks which app owns the driver display when the screen starts up.
                     // Something to do, not just news: a box that stays until it's read.
                     if (it) driverMapBox = TruckDialog.show(context, "Driver map on", "Once, while parked: hold End Call about 30 s to restart the truck's screen.", ok = "Got it", cancel = null) { true }
+                        .apply { setOnDismissListener { driverMapBox = null } }  // Got it or Back: read, so it doesn't come back
                     else toast("Driver map off. GM's turn arrows come back after the truck's screen restarts.")
                 }))
             // Android Auto's density, kept separately for each truck bar / status bar combination.
@@ -335,11 +336,12 @@ class SettingsPanel(
      *  without the restart a shape change needs (that waits for the next close, or the next connection). */
     fun movingChanged() {
         eqPanel.refresh()
-        if (locked()) { driverMapBox?.dismiss(); driverMapBox = null }  // a parked-only reminder: never over the map while driving
+        // A parked-only reminder: put away while driving, back at the next stop until Got it.
+        driverMapBox?.let { if (locked()) it.hide() else it.show() }
         if (locked() && visibility == VISIBLE && eqPanel.visibility != VISIBLE) { visibility = GONE; onClosed() }  // the EQ stays, presets only
     }
 
-    /** Driver map's "hold End Call" reminder, kept so driving off can close it. */
+    /** Driver map's "hold End Call" reminder until Got it, kept so driving off can put it away. */
     private var driverMapBox: android.app.Dialog? = null
 
     /** Settings covers the start screen's log, so a log that couldn't be sent says why here. */
@@ -382,6 +384,8 @@ class SettingsPanel(
         // With whether the two are the right pair: the truck names the phone app it needs.
         phoneApp.text = s.phoneVersion.split(' ').let { v ->
             when {
+                // Only an answer signed with the pairing code tells the version, so before the code that's what's missing.
+                v[0].isEmpty() && !s.pairedByCode -> "Type this truck's pairing code into AutoBridge Phone to check it"
                 v[0].isEmpty() -> "Older, or not seen yet: needs ${Wireless.PHONE_NEEDED}"
                 Wireless.rightPair(v[0]) -> Wireless.dated(v[0], v.getOrNull(1)) + " · right pair ✓"
                 else -> Wireless.dated(v[0], v.getOrNull(1)) + " · update to ${Wireless.PHONE_NEEDED}"

@@ -130,7 +130,7 @@ protobuf and Boost for Android (about 10 minutes).
 git clone --recurse-submodules https://github.com/vlad8110/AutoBridge.git
 cd AutoBridge
 native/build-deps.sh
-./gradlew :app:assembleDebug :phone:assembleDebug
+./gradlew :app:assembleDebug :phone:assembleDebug -PreleaseDate=$(date +%F)
 ```
 
 - Car app: `app/build/outputs/apk/debug/app-debug.apk`. Most cars only install apps from Google
@@ -142,10 +142,12 @@ Signed release builds read the key from environment variables, so no secret live
 
 ```bash
 AB_KEYSTORE=/path/upload.jks AB_KEYSTORE_PASSWORD=... \
-  ./gradlew :app:bundleRelease :phone:assembleRelease -PversionCode=77 -PversionName=0.8.27
+  ./gradlew :app:bundleRelease :phone:assembleRelease -PversionCode=77 -PversionName=0.8.27 -PreleaseDate=$(date +%F)
 ```
 
 Tests: `./gradlew :app:testDebugUnitTest :phone:testDebugUnitTest`.
+
+`-PreleaseDate` sets the date Settings shows beside each version; without it, Gradle's cached build setup can keep an older day.
 
 ## Safety and limits
 
