@@ -1,0 +1,36 @@
+name: Something isn't working
+description: AutoBridge doesn't connect, shows something wrong, or crashes.
+labels: [bug]
+body:
+  - type: input
+    id: car
+    attributes:
+      label: Car
+      placeholder: 2025 GMC Sierra EV Denali
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: App versions
+      description: Both are in the truck's Settings (Truck app, Phone app).
+      placeholder: Truck app 0.8.28, Phone app 0.8.27
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone
+      placeholder: Galaxy Z Fold8, Android 16
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead. On the start screen, which step it stopped at.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log or screenshot
+      description: Tap Send log (truck Settings or AutoBridge Phone), then attach the file from Download/AutoBridge on the phone. Logs never hold your hotspot password, but check screenshots for anything private (a map can show where you live).

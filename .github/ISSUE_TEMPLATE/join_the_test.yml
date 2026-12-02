@@ -1,0 +1,21 @@
+name: Join the test
+description: Ask to install AutoBridge on your truck from Google Play.
+labels: [tester]
+body:
+  - type: markdown
+    attributes:
+      value: The truck app is in a Google Play test. **Don't post your email here**; the maintainer will reply to this issue with how to send it privately.
+  - type: input
+    id: car
+    attributes:
+      label: Car
+      placeholder: 2025 Chevrolet Silverado EV RST
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone
+      placeholder: Pixel 10, Android 16
+    validations:
+      required: true
