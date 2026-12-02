@@ -38,16 +38,16 @@ object Pairing {
         .takeIf { (it.length == CODE_LENGTH || it.length == OLD_LENGTH) && it.all { c -> c in LETTERS } }?.chunked(4)?.joinToString("-")
 
     /**
-     * Phone side, right after accepting. With a [code] only a truck that knows it passes; with none (not typed yet)
-     * any saved hotspot password does. Returns the secret the truck proved, or null (close the socket).
+     * Phone side, right after accepting. With [codes] (one per truck) only a truck that knows one of them passes; with
+     * none (not typed yet) any saved hotspot password does. Returns the secret the truck proved, or null (close the socket).
      */
-    fun phone(s: Socket, code: String?, passwords: Collection<String>): String? {
+    fun phone(s: Socket, codes: Collection<String>, passwords: Collection<String>): String? {
         val input = DataInputStream(s.getInputStream()); val out = s.getOutputStream()
         val phoneNonce = nonce()
-        out.write((if (code != null) BY_CODE else BY_PASSWORD) + phoneNonce); out.flush()
+        out.write((if (codes.isNotEmpty()) BY_CODE else BY_PASSWORD) + phoneNonce); out.flush()
         val truckNonce = ByteArray(NONCE).also(input::readFully)
         val theirs = ByteArray(PROOF).also(input::readFully)
-        val secrets = if (code != null) listOf(code) else passwords
+        val secrets = codes.ifEmpty { passwords }
         val secret = secrets.firstOrNull { it.isNotEmpty() && same(theirs, proof(it, "truck", phoneNonce, truckNonce, s.inetAddress.address)) } ?: return null
         out.write(proof(secret, "phone", phoneNonce, truckNonce, s.localAddress.address)); out.flush()
         return secret
@@ -71,15 +71,19 @@ object Pairing {
         return if (byCode) Result.CODE else Result.PASSWORD
     }
 
-    /** The phone's Wi-Fi details answer to [nonce] from the truck, with a last line that proves the phone knows [code]. */
-    fun signSetup(code: String, nonce: ByteArray, message: String) = message + "MAC " + hex(mac(code, "setup", nonce, message.toByteArray())) + "\n"
+    /** The phone's Wi-Fi details answer to [nonce] from the truck, with one last line per code (the phone can't tell
+     *  which of its trucks is asking) proving it knows that code. */
+    fun signSetup(codes: Collection<String>, nonce: ByteArray, message: String) =
+        message + codes.joinToString("") { "MAC " + hex(mac(it, "setup", nonce, message.toByteArray())) + "\n" }
 
-    /** The details without the proof line, and whether that line proved [code]. Unsigned answers come back as they are. */
+    /** The details without the proof lines, and whether one of them proved [code]. Unsigned answers come back as they are. */
     fun checkSetup(code: String, nonce: ByteArray, reply: String): Pair<String, Boolean> {
-        val at = reply.lastIndexOf("MAC ")
-        if (at < 0 || (at > 0 && reply[at - 1] != '\n')) return reply to false
-        val body = reply.substring(0, at)
-        return body to same(reply.substring(at + 4).trim().toByteArray(), hex(mac(code, "setup", nonce, body.toByteArray())).toByteArray())
+        val lines = reply.trimEnd('\n').split("\n")
+        val macs = lines.takeLastWhile { it.startsWith("MAC ") }
+        if (macs.isEmpty()) return reply to false
+        val body = lines.dropLast(macs.size).joinToString("") { it + "\n" }
+        val want = hex(mac(code, "setup", nonce, body.toByteArray())).toByteArray()
+        return body to macs.any { same(it.substring(4).trim().toByteArray(), want) }
     }
 
     /** A log or screenshot, encrypted and sealed with the code ([name] is sealed in too, so it can't be swapped). */

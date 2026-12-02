@@ -29,13 +29,16 @@ data class WifiDetails(val ssid: String, val bssid: String, val frequencyMhz: In
         fun savedPasswords(context: android.content.Context): List<String> =
             context.getSharedPreferences("hotspots", android.content.Context.MODE_PRIVATE).all.values.filterIsInstance<String>().filter { it.isNotEmpty() }
         /**
-         * The truck's pairing code, typed once (the truck shows it in Settings); null until then.
-         * shortcut: one code per phone, so a second truck replaces the first; keep one per truck if anyone pairs two.
+         * Each truck's pairing code, typed once (the truck shows it in Settings); empty until then. One phone can drive
+         * several trucks: each one proves it knows one of these. Saved under the code itself; "code" holds the one an
+         * older phone app saved.
          */
-        fun pairCode(context: android.content.Context): String? =
-            context.getSharedPreferences("pairing", android.content.Context.MODE_PRIVATE).getString("code", null)
-        fun setPairCode(context: android.content.Context, code: String) =
-            context.getSharedPreferences("pairing", android.content.Context.MODE_PRIVATE).edit().putString("code", code).apply()
+        fun pairCodes(context: android.content.Context): List<String> =
+            context.getSharedPreferences("pairing", android.content.Context.MODE_PRIVATE).all.values.filterIsInstance<String>().distinct()
+        fun addPairCode(context: android.content.Context, code: String) =
+            context.getSharedPreferences("pairing", android.content.Context.MODE_PRIVATE).edit().putString(code, code).apply()
+        fun forgetPairCodes(context: android.content.Context) =
+            context.getSharedPreferences("pairing", android.content.Context.MODE_PRIVATE).edit().clear().apply()
         fun setPassword(context: android.content.Context, ssid: String, password: String) =
             context.getSharedPreferences("hotspots", android.content.Context.MODE_PRIVATE).edit().putString(ssid, password).apply()
 
