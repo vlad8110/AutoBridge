@@ -132,7 +132,10 @@ class SettingsPanel(
                     }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
                 }
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(14) })
-            addView(text(22f, MUTED).apply { text = "Built by Vladimyr Merci\nfacebook.com/share/1CDtk9WNpE" }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(22) })
+            addView(LinearLayout(context).apply {
+                addView(text(22f, MUTED).apply { text = "Built by Vladimyr Merci\nfacebook.com/share/1CDtk9WNpE" }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(small("Read me") { Guide.readMe(context) }, LinearLayout.LayoutParams(-2, px(96)))
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(22) })
         }
         val right = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL

@@ -26,6 +26,10 @@ object WhatsNew {
 
     /** Newest first; add each release at the top. Only the first two are shown, so older ones can go. */
     private val releases = listOf(
+        Release(79, "0.8.29", listOf(
+            Item(Gm.Icon.STATUS, "Welcome and Read me",
+                "A first screen explains setup and each feature, with the driver's agreement. Settings' Read me opens it again."),
+        )),
         Release(78, "0.8.28", listOf(
             Item(Gm.Icon.AA, "Music comes back on its own",
                 "If the truck doesn't hand Android Auto the speakers at first, it asks again every 2 seconds while music plays."),
@@ -82,6 +86,10 @@ object WhatsNew {
         val phone = phoneItem?.takeUnless { Wireless.rightPair(Settings(c).phoneVersion.substringBefore(' ')) }
         shown = build(c, gm, listOfNotNull(phone), sections) { seen(); hide() }
     }
+
+    /** The welcome guide was just agreed to: it already covered this version, so no second screen follows it. */
+    fun markSeen(c: Context) = c.getSharedPreferences("whatsNew", Context.MODE_PRIVATE).edit()
+        .putLong("seen", c.packageManager.getPackageInfo(c.packageName, 0).longVersionCode).apply()
 
     /** Driving or Android Auto's picture: put it away, it comes back at the next stop. */
     fun hide() { shown?.dismiss(); shown = null }

@@ -3,6 +3,11 @@
 What changed in each AutoBridge version since the project went public (November 23, 2026).
 The truck app comes from the Play Store test. The phone app is on the [Releases](https://github.com/vlad8110/AutoBridge/releases) page; this link always downloads the newest one: https://github.com/vlad8110/AutoBridge/releases/latest/download/AutoBridge-Phone.apk
 
+## 0.8.29 (December 2, 2026, truck app only)
+From the Dev AutoBridge test builds (0.8.60-dev). AutoBridge Phone 0.8.27 stays the right pair.
+- Welcome guide: on first launch, in Park, a screen explains setup and what each feature does, with the driver's agreement (tap I agree). It covers What's New for that version, so only one screen shows.
+- Read me in Settings opens the same guide again any time.
+
 ## 0.8.28 (December 2, 2026, truck app only)
 Review fixes from the Dev AutoBridge test builds (after 0.8.58-dev). AutoBridge Phone 0.8.27 stays the right pair.
 - Music: if the truck refuses Android Auto the speakers, it asks again every 2 s while music plays, not only at the next song; a late speaker change after Android Auto has ended is ignored.

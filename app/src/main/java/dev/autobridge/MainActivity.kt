@@ -112,7 +112,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
         BridgeService.onTruck = { truckBar.show(it); settingsPanel.showTruck(it); weatherCard.truck(it) }
         BridgeService.capture = ::screenshot
-        BridgeService.onMoving = { moving -> if (moving) { wifiDialog?.dismiss(); WhatsNew.hide() } else whatsNew(); settingsPanel.movingChanged(); dot.moving() }
+        BridgeService.onMoving = { moving -> if (moving) { wifiDialog?.dismiss(); WhatsNew.hide(); Guide.hide() } else whatsNew(); settingsPanel.movingChanged(); dot.moving() }
         truckBar.show(BridgeService.latestTruck)
         dot.moving()
         BridgeService.instance?.fullForeground()
@@ -159,7 +159,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     /** What's new, 5 s later (past Android Auto's connect, when the driver reaches for it), never over Settings or Weather. */
     private fun whatsNew() { root.removeCallbacks(showWhatsNew); root.postDelayed(showWhatsNew, 5000) }
     private val showWhatsNew = Runnable {
-        if (resumed && settingsPanel.visibility != View.VISIBLE && weatherCard.visibility != View.VISIBLE) WhatsNew.maybeShow(this)
+        if (!resumed || settingsPanel.visibility == View.VISIBLE || weatherCard.visibility == View.VISIBLE) return@Runnable
+        // The welcome and its agreement come first, once, in Park; What's new only after it.
+        if (Guide.agreed(this)) WhatsNew.maybeShow(this) else if (BridgeService.instance?.moving == false) Guide.welcome(this)
     }
 
     /**
