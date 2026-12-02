@@ -4,9 +4,11 @@ What changed in each AutoBridge version since the project went public (November 
 The truck app comes from the Play Store test. The phone app is on the [Releases](https://github.com/vlad8110/AutoBridge/releases) page; this link always downloads the newest one: https://github.com/vlad8110/AutoBridge/releases/latest/download/AutoBridge-Phone.apk
 
 ## 0.8.30 (December 2, 2026, truck app and phone app)
-Update both apps: the truck app from the Play Store test, and AutoBridge Phone 0.8.30 from the link above. From the Dev AutoBridge test builds (0.8.61-dev).
+Update both apps: the truck app from the Play Store test, and AutoBridge Phone 0.8.30 from the link above. From the Dev AutoBridge test builds (0.8.61-0.8.62-dev).
 - One phone, several trucks: AutoBridge Phone keeps a pairing code for each truck. Pairing code now adds a truck's code instead of replacing the last one, says how many trucks are saved, and has Forget all.
 - Each truck finds its own code when it connects, its Wi-Fi check accepts the phone's answer, and logs from any of them save on the phone.
+- The phone keeps the last 4 trucks' codes: with more, its signed Wi-Fi answer got too big for the truck to read.
+- With several trucks' hotspot passwords saved, the phone no longer guesses which hotspot it's on while in the background (two trucks can look alike); the Wi-Fi Test asks you to open AutoBridge Phone instead.
 - With one truck nothing changes. If you use one phone with two trucks, update the truck app in both, and type each truck's code once into AutoBridge Phone.
 
 ## 0.8.29 (December 2, 2026, truck app only)

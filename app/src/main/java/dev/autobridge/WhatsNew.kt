@@ -28,7 +28,7 @@ object WhatsNew {
     private val releases = listOf(
         Release(80, "0.8.30", listOf(
             Item(Gm.Icon.WIFI_CHECK, "One phone, several trucks",
-                "AutoBridge Phone keeps each truck's pairing code, so the same phone connects to each of your trucks without typing a code again."),
+                "AutoBridge Phone keeps the last 4 trucks' pairing codes, so the same phone connects to each of your trucks without typing a code again."),
         )),
         Release(79, "0.8.29", listOf(
             Item(Gm.Icon.STATUS, "Welcome and Read me",
