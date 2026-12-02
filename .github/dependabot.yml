@@ -1,0 +1,7 @@
+version: 2
+updates:
+  # Keeps the GitHub Actions in the checks up to date. App libraries are updated by hand, after a truck test.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
