@@ -295,7 +295,7 @@ class MainActivity : Activity() {
         dialog.setContentView(panel(
             text(24f).apply { text = "Pairing code" },
             text(14f, MUTED).apply { text = "On the truck: AutoBridge Settings, Pairing code. Capitals or not, dashes or not." +
-                if (saved == 0) "" else "\nSaved here: $saved truck${if (saved == 1) "" else "s"}. Another truck? Add its code; the others stay."; setPadding(0, dp(8), 0, dp(14)) },
+                if (saved == 0) "" else "\nSaved here: $saved truck${if (saved == 1) "" else "s"}. Another truck? Add its code: the last 4 stay."; setPadding(0, dp(8), 0, dp(14)) },
             field, error,
             LinearLayout(this).apply {
                 setPadding(0, dp(18), 0, 0)

@@ -29,16 +29,22 @@ data class WifiDetails(val ssid: String, val bssid: String, val frequencyMhz: In
         fun savedPasswords(context: android.content.Context): List<String> =
             context.getSharedPreferences("hotspots", android.content.Context.MODE_PRIVATE).all.values.filterIsInstance<String>().filter { it.isNotEmpty() }
         /**
-         * Each truck's pairing code, typed once (the truck shows it in Settings); empty until then. One phone can drive
-         * several trucks: each one proves it knows one of these. Saved under the code itself; "code" holds the one an
-         * older phone app saved.
+         * Each truck's pairing code, typed once (the truck shows it in Settings), newest last; empty until then. One phone
+         * can drive several trucks: each one proves it knows one of these. Before "codes", each was saved under its own key
+         * ("code" for the older single one).
          */
-        fun pairCodes(context: android.content.Context): List<String> =
-            context.getSharedPreferences("pairing", android.content.Context.MODE_PRIVATE).all.values.filterIsInstance<String>().distinct()
-        fun addPairCode(context: android.content.Context, code: String) =
-            context.getSharedPreferences("pairing", android.content.Context.MODE_PRIVATE).edit().putString(code, code).apply()
-        fun forgetPairCodes(context: android.content.Context) =
-            context.getSharedPreferences("pairing", android.content.Context.MODE_PRIVATE).edit().clear().apply()
+        fun pairCodes(context: android.content.Context): List<String> = pairing(context).let { p ->
+            p.getString("codes", null)?.split("\n")?.filter { it.isNotEmpty() } ?: p.all.values.filterIsInstance<String>().distinct()
+        }
+        fun addPairCode(context: android.content.Context, code: String) {
+            val codes = withCode(pairCodes(context), code)
+            pairing(context).edit().clear().putString("codes", codes.joinToString("\n")).apply()
+        }
+        fun forgetPairCodes(context: android.content.Context) = pairing(context).edit().clear().apply()
+        /** [code] moved to the newest end, keeping the newest [MAX_CODES]: each signs a line of the truck's 1 KB Wi-Fi answer. */
+        fun withCode(codes: List<String>, code: String) = (codes - code + code).takeLast(MAX_CODES)
+        const val MAX_CODES = 4
+        private fun pairing(context: android.content.Context) = context.getSharedPreferences("pairing", android.content.Context.MODE_PRIVATE)
         fun setPassword(context: android.content.Context, ssid: String, password: String) =
             context.getSharedPreferences("hotspots", android.content.Context.MODE_PRIVATE).edit().putString(ssid, password).apply()
 
@@ -70,11 +76,12 @@ data class WifiDetails(val ssid: String, val bssid: String, val frequencyMhz: In
         /**
          * The hotspot to tell a truck about: what Android shows now, else the one last seen with the app open, but only
          * when the phone is plainly on that same network: same router address and frequency, which Android doesn't hide.
-         * Otherwise any device on, say, home Wi-Fi on a common channel could ask for the truck's password.
+         * Otherwise any device on, say, home Wi-Fi on a common channel could ask for the truck's password. Not with
+         * passwords for several trucks saved ([trucks]): two trucks' hotspots can share both, so it could be the wrong one.
          */
-        fun pick(now: WifiDetails?, last: WifiDetails?): WifiDetails? = when {
+        fun pick(now: WifiDetails?, last: WifiDetails?, trucks: Int = 1): WifiDetails? = when {
             now != null && now.usable -> now
-            now == null || last == null -> null
+            now == null || last == null || trucks > 1 -> null
             now.gateway != 0 && now.gateway == last.gateway && now.frequencyMhz == last.frequencyMhz -> last
             else -> null
         }

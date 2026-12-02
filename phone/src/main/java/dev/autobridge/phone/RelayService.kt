@@ -232,7 +232,7 @@ class RelayService : Service() {
         val codes = WifiDetails.pairCodes(this)
         val located = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val now = runCatching { WifiDetails.current(getSystemService(android.net.wifi.WifiManager::class.java)) }.getOrNull()
-        val d = WifiDetails.pick(now, WifiDetails.remembered(this))
+        val d = WifiDetails.pick(now, WifiDetails.remembered(this), WifiDetails.savedHotspots(this).size)
         val (reply, note) = WifiDetails.setupReply(located || d != null, d, d?.let { WifiDetails.password(this, it.ssid) })
         // Our version and release date for the truck's Settings; trucks read only the lines they know.
         val message = reply + "PHONE-VERSION ${BuildConfig.VERSION_NAME} ${BuildConfig.RELEASE_DATE}\n"
