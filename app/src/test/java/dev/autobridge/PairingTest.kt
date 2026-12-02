@@ -18,7 +18,7 @@ class PairingTest {
     private fun pair(truckCode: String, truckPassword: String, byPassword: Boolean, phoneCode: String?, phonePasswords: List<String>): Pair<Pairing.Result, String?> =
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
             val phone = Executors.newSingleThreadExecutor().submit<String?> {
-                server.accept().use { s -> s.soTimeout = 2000; runCatching { Pairing.phone(s, phoneCode, phonePasswords) }.getOrNull() }
+                server.accept().use { s -> s.soTimeout = 2000; runCatching { Pairing.phone(s, listOfNotNull(phoneCode), phonePasswords) }.getOrNull() }
             }
             val truck = Socket(server.inetAddress, server.localPort).use { s ->
                 s.soTimeout = 2000
@@ -74,14 +74,41 @@ class PairingTest {
     @Test fun onlyAWiFiAnswerSignedWithTheCodeChecksOut() {
         val nonce = Pairing.nonce()
         val msg = "AUTOBRIDGE-WIFI\nMyTruck\n02:1a:2b:3c:4d:5e\nhunter2pass\n"
-        assertEquals(msg to true, Pairing.checkSetup(code, nonce, Pairing.signSetup(code, nonce, msg)))
-        assertEquals(false, Pairing.checkSetup(code, Pairing.nonce(), Pairing.signSetup(code, nonce, msg)).second)  // replayed
-        assertEquals(false, Pairing.checkSetup(code, nonce, Pairing.signSetup("ABCD-EFGH-JKMN", nonce, msg)).second)  // other code
-        assertEquals(false, Pairing.checkSetup(code, nonce, Pairing.signSetup(code, nonce, msg).replace("MyTruck", "Evil")).second)
+        assertEquals(msg to true, Pairing.checkSetup(code, nonce, Pairing.signSetup(listOf(code), nonce, msg)))
+        assertEquals(false, Pairing.checkSetup(code, Pairing.nonce(), Pairing.signSetup(listOf(code), nonce, msg)).second)  // replayed
+        assertEquals(false, Pairing.checkSetup(code, nonce, Pairing.signSetup(listOf("ABCD-EFGH-JKMN"), nonce, msg)).second)  // other code
+        assertEquals(false, Pairing.checkSetup(code, nonce, Pairing.signSetup(listOf(code), nonce, msg).replace("MyTruck", "Evil")).second)
         assertEquals(msg to false, Pairing.checkSetup(code, nonce, msg))  // unsigned
         // Parsed the same as before: the proof line is dropped first.
-        assertNotNull(Wireless.parseSetup(Pairing.checkSetup(code, nonce, Pairing.signSetup(code, nonce, msg)).first))
+        assertNotNull(Wireless.parseSetup(Pairing.checkSetup(code, nonce, Pairing.signSetup(listOf(code), nonce, msg)).first))
     }
+
+    @Test fun onePhoneWithSeveralTrucksCodes() {
+        val other = "ABCD-EFGH-JKMN"
+        // Pairing: each truck finds its own code among the phone's.
+        assertEquals(Pairing.Result.CODE to code, pairCodes(code, listOf(other, code)))
+        assertEquals(Pairing.Result.CODE to other, pairCodes(other, listOf(other, code)))
+        assertEquals(Pairing.Result.REFUSED, pairCodes("ZZZZ-ZZZZ-ZZZZ", listOf(other, code)).first)
+        // Wi-Fi details: one proof line per code, and each truck accepts the answer with the body intact.
+        val nonce = Pairing.nonce()
+        val msg = "AUTOBRIDGE-WIFI\nMyTruck\n02:1a:2b:3c:4d:5e\nhunter2pass\n"
+        val signed = Pairing.signSetup(listOf(other, code), nonce, msg)
+        assertEquals(msg to true, Pairing.checkSetup(code, nonce, signed))
+        assertEquals(msg to true, Pairing.checkSetup(other, nonce, signed))
+        assertEquals(false, Pairing.checkSetup("ZZZZ-ZZZZ-ZZZZ", nonce, signed).second)
+    }
+
+    private fun pairCodes(truckCode: String, phoneCodes: List<String>): Pair<Pairing.Result, String?> =
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            val phone = Executors.newSingleThreadExecutor().submit<String?> {
+                server.accept().use { s -> s.soTimeout = 2000; runCatching { Pairing.phone(s, phoneCodes, emptyList()) }.getOrNull() }
+            }
+            val truck = Socket(server.inetAddress, server.localPort).use { s ->
+                s.soTimeout = 2000
+                runCatching { Pairing.truck(s, truckCode, "", false) }.getOrDefault(Pairing.Result.REFUSED)
+            }
+            truck to phone.get()
+        }
 
     @Test fun sealedLogsOpenOnlyWithTheSameCodeAndName() {
         val log = "Hotspot: MyTruck / 02:1a:2b:3c:4d:5e".toByteArray()

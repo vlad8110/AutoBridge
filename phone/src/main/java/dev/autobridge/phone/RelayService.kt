@@ -206,17 +206,17 @@ class RelayService : Service() {
             Log.i("AutoBridgePhone", "the truck asked, but Android Auto isn't starting on this phone; left it for the other phone")
             return
         }
-        val code = WifiDetails.pairCode(this)
+        val codes = WifiDetails.pairCodes(this)
         val passwords = WifiDetails.savedPasswords(this)
-        val ok = (code != null || passwords.isNotEmpty()) && try {
+        val ok = (codes.isNotEmpty() || passwords.isNotEmpty()) && try {
             s.soTimeout = 5000
-            Pairing.phone(s, code, passwords) != null
+            Pairing.phone(s, codes, passwords) != null
         } catch (_: IOException) { false }
         if (!ok) {
             runCatching { s.close() }
             return say(when {
-                code == null && passwords.isEmpty() -> "The truck connected, but no pairing code is saved here: tap Pairing code"
-                code != null -> "Ignored a connection from ${s.inetAddress?.hostAddress}: it doesn't know the pairing code"
+                codes.isEmpty() && passwords.isEmpty() -> "The truck connected, but no pairing code is saved here: tap Pairing code"
+                codes.isNotEmpty() -> "Ignored a connection from ${s.inetAddress?.hostAddress}: it doesn't know a saved pairing code (new truck? tap Pairing code)"
                 else -> "Ignored a connection from ${s.inetAddress?.hostAddress}: it doesn't know a saved hotspot password"
             })
         }
@@ -229,14 +229,14 @@ class RelayService : Service() {
     private fun sendSetup(s: Socket) = s.use {
         // A truck first sends a nonce; the answer is then signed with the pairing code, so the truck can tell it's us.
         val nonce = runCatching { it.soTimeout = 3000; ByteArray(16).also { b -> java.io.DataInputStream(it.getInputStream()).readFully(b) } }.getOrNull()
-        val code = WifiDetails.pairCode(this)
+        val codes = WifiDetails.pairCodes(this)
         val located = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val now = runCatching { WifiDetails.current(getSystemService(android.net.wifi.WifiManager::class.java)) }.getOrNull()
         val d = WifiDetails.pick(now, WifiDetails.remembered(this))
         val (reply, note) = WifiDetails.setupReply(located || d != null, d, d?.let { WifiDetails.password(this, it.ssid) })
         // Our version and release date for the truck's Settings; trucks read only the lines they know.
         val message = reply + "PHONE-VERSION ${BuildConfig.VERSION_NAME} ${BuildConfig.RELEASE_DATE}\n"
-        val signed = if (code != null && nonce != null) Pairing.signSetup(code, nonce, message) else message
+        val signed = if (codes.isNotEmpty() && nonce != null) Pairing.signSetup(codes, nonce, message) else message
         runCatching { it.getOutputStream().write(signed.toByteArray()) }  // the truck shows the error line to the owner
         say(note)
     }
@@ -247,7 +247,7 @@ class RelayService : Service() {
     private fun saveLog(s: Socket) = s.use {
         try {
             it.soTimeout = 15_000
-            val name = LogSaver.receive(this, it.getInputStream(), WifiDetails.pairCode(this))
+            val name = LogSaver.receive(this, it.getInputStream(), WifiDetails.pairCodes(this))
             it.getOutputStream().write('K'.code)  // tells the car it's saved
             say("Saved the car's log: $name")
             saved(screenshot = name.endsWith(".png"))

@@ -163,7 +163,7 @@ class MainActivity : Activity() {
         val d = details
         val pwSaved = d?.let { WifiDetails.password(this, it.ssid) != null } == true
         val trucks = WifiDetails.savedHotspots(this)
-        val coded = WifiDetails.pairCode(this) != null
+        val coded = WifiDetails.pairCodes(this).isNotEmpty()
         val (title, color, sub) = when {
             RelayService.aaRunning -> Triple("Connected to the truck", GREEN,
                 (d?.let { "${it.ssid}, " } ?: "") + (if (pwSaved) "password saved" else "password not saved here") +
@@ -282,10 +282,11 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    /** The code the truck shows in Settings; typed once, it replaces the hotspot password for proving who's who. */
+    /** The code each truck shows in Settings; typed once per truck, it replaces the hotspot password for proving who's who. */
     private fun editCode() {
+        val saved = WifiDetails.pairCodes(this).size
         val field = android.widget.EditText(this).apply {
-            setText(WifiDetails.pairCode(context) ?: ""); textSize = 22f; setTextColor(WHITE); setSingleLine(); typeface = Typeface.MONOSPACE
+            textSize = 22f; setTextColor(WHITE); setSingleLine(); typeface = Typeface.MONOSPACE
             backgroundTintList = android.content.res.ColorStateList.valueOf(OUTLINE); hint = "XXXX-XXXX-XXXX-XXXX"; setHintTextColor(DIM)
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         }
@@ -293,16 +294,18 @@ class MainActivity : Activity() {
         val dialog = android.app.Dialog(this)
         dialog.setContentView(panel(
             text(24f).apply { text = "Pairing code" },
-            text(14f, MUTED).apply { text = "On the truck: AutoBridge Settings, Pairing code. Capitals or not, dashes or not."; setPadding(0, dp(8), 0, dp(14)) },
+            text(14f, MUTED).apply { text = "On the truck: AutoBridge Settings, Pairing code. Capitals or not, dashes or not." +
+                if (saved == 0) "" else "\nSaved here: $saved truck${if (saved == 1) "" else "s"}. Another truck? Add its code; the others stay."; setPadding(0, dp(8), 0, dp(14)) },
             field, error,
             LinearLayout(this).apply {
                 setPadding(0, dp(18), 0, 0)
                 addView(button("Cancel") { dialog.dismiss() })
+                if (saved > 0) addView(button("Forget all") { WifiDetails.forgetPairCodes(this@MainActivity); dialog.dismiss(); render() })
                 addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-                addView(button("Save", bold = true) {
+                addView(button("Add", bold = true) {
                     val code = Pairing.normalize(field.text.toString())
                     if (code == null) error.text = "⚠ The code is 16 letters and numbers (12 on an older truck), as the truck shows it."
-                    else { WifiDetails.setPairCode(this@MainActivity, code); dialog.dismiss(); render() }
+                    else { WifiDetails.addPairCode(this@MainActivity, code); dialog.dismiss(); render() }
                 })
             },
         ).apply { setPadding(dp(22), dp(22), dp(22), dp(18)) })

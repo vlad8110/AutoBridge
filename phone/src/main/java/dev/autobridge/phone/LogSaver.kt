@@ -23,12 +23,13 @@ object LogSaver {
 
     /**
      * Reads one log off [input]: "AUTOBRIDGE-LOG\n", the file name, its length, then the bytes
-     * (Logs.send in the car app). With the truck's pairing [code] it must come encrypted with it ("AUTOBRIDGE-LOG2"),
+     * (Logs.send in the car app). With pairing [codes] saved it must come encrypted with one of them ("AUTOBRIDGE-LOG2"),
      * which also proves it's from the truck. Returns the name it was saved under.
      */
     @Throws(IOException::class)
-    fun receive(context: Context, input: InputStream, code: String?): String {
+    fun receive(context: Context, input: InputStream, codes: List<String>): String {
         // Unencrypted logs could come from anyone holding the truck's old address: none until the code is typed.
+        val code = codes.firstOrNull()
         if (code == null) throw IOException("type the truck's pairing code first; logs are taken only encrypted")
         val (name, size) = header(input, code)
         // Grows as bytes really arrive: a peer that only claims 20 MB can't make us reserve it.
@@ -39,7 +40,7 @@ object LogSaver {
             if (n < 0) throw IOException("log cut short")
             out.write(buf, 0, n)
         }
-        save(context, name, out.toByteArray().let { if (code != null) Pairing.open(code, name, it) else it })
+        save(context, name, out.toByteArray().let { sealed -> codes.firstNotNullOfOrNull { c -> runCatching { Pairing.open(c, name, sealed) }.getOrNull() } ?: throw IOException("not sealed with a saved pairing code") })
         return name
     }
 
