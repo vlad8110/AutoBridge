@@ -145,6 +145,7 @@ class WifiCheckTest {
         assertEquals(true, Wireless.rightPair("0.8.100-dev", "0.8.56-dev"))  // numbers, not letters
         assertEquals(false, Wireless.rightPair("0.8.54-dev", "0.8.56-dev"))
         assertEquals(false, Wireless.rightPair("0.8.9", "0.8.56-dev"))
+        assertEquals(false, Wireless.rightPair("", "0.8.27"))  // not seen yet: What's New still asks for the phone app
         // the extra line doesn't change what an older truck reads
         assertEquals("Truck", Wireless.parseSetup("AUTOBRIDGE-WIFI\nTruck\n02:1a:2b:3c:4d:5e\npassword1\nPHONE-VERSION 0.8.56-dev 2026-12-01\n")?.ssid)
     }

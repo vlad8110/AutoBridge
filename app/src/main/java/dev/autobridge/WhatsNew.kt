@@ -26,6 +26,16 @@ object WhatsNew {
 
     /** Newest first; add each release at the top. Only the first two are shown, so older ones can go. */
     private val releases = listOf(
+        Release(78, "0.8.28", listOf(
+            Item(Gm.Icon.AA, "Music comes back on its own",
+                "If the truck doesn't hand Android Auto the speakers at first, it asks again every 2 seconds while music plays."),
+            Item(Gm.Icon.LOG, "Send log tells you how it went",
+                "From Settings, Send log says why when it can't send, and when the log is saved on the phone."),
+            Item(Gm.Icon.WIFI_CHECK, "Steadier Wi-Fi check",
+                "Before the pairing code is typed on the phone, Test asks for it. A device on the hotspot that doesn't answer properly can't pass for your phone."),
+            Item(Gm.Icon.STATUS, "Switches look like switches",
+                "An off switch keeps a faint grey bar. The Driver map reminder waits while you drive and comes back when you stop, until Got it.", gm = false),
+        )),
         Release(77, "0.8.27", listOf(
             Item(Gm.Icon.AA, "One music at a time",
                 "When the truck's own music or radio takes over, Android Auto goes quiet and the phone's song pauses. A truck chime only quiets it for a moment."),
@@ -68,7 +78,9 @@ object WhatsNew {
         val seen = { p.edit().putLong("seen", version).apply() }
         if (sections.isEmpty()) return seen()
         android.util.Log.i("AutoBridge", "What's new ${releases.first().name} shown (${sections.joinToString { it.first }})")
-        shown = build(c, gm, listOfNotNull(phoneItem), sections) { seen(); hide() }
+        // Only while the truck hasn't seen the right phone app (an unknown one counts as not right).
+        val phone = phoneItem?.takeUnless { Wireless.rightPair(Settings(c).phoneVersion.substringBefore(' ')) }
+        shown = build(c, gm, listOfNotNull(phone), sections) { seen(); hide() }
     }
 
     /** Driving or Android Auto's picture: put it away, it comes back at the next stop. */

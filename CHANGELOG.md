@@ -3,6 +3,16 @@
 What changed in each AutoBridge version since the project went public (November 23, 2026).
 The truck app comes from the Play Store test. The phone app is on the [Releases](https://github.com/vlad8110/AutoBridge/releases) page; this link always downloads the newest one: https://github.com/vlad8110/AutoBridge/releases/latest/download/AutoBridge-Phone.apk
 
+## 0.8.28 (December 2, 2026, truck app only)
+Review fixes from the Dev AutoBridge test builds (after 0.8.58-dev). AutoBridge Phone 0.8.27 stays the right pair.
+- Music: if the truck refuses Android Auto the speakers, it asks again every 2 s while music plays, not only at the next song; a late speaker change after Android Auto has ended is ignored.
+- Send log from Settings says why when it can't send (no pairing code, no phone found, one already on its way), and when the log is saved or failed.
+- Wi-Fi check: a device on the hotspot that answers with nothing, or half an answer, no longer passes for the phone; each wait counts toward a real 5 s limit. Before the pairing code, the messages say to type it into AutoBridge Phone (or fix it with Edit) instead of "tap TEST".
+- The phone app's version in Settings comes only from an answer signed with the pairing code, and is read again at each connection, so an updated phone app shows without restarting the truck app.
+- What's New asks you to update the phone app only while the truck hasn't seen the right one.
+- What's New shows 5 s after you come back to AutoBridge or Android Auto stops, not the moment Android Auto connects; a short drop no longer brings it up.
+- Sierra: an off switch keeps a faint grey bar so it still reads as a switch; the Driver map reminder has only Got it, hides while driving and comes back at the next stop until Got it; the weather card clears old rain numbers; TalkBack mentions the equalizer presets on the charge door and trip gauges while driving.
+
 ## 0.8.27 (December 1, 2026, truck app and phone app)
 Update both apps: the truck app from the Play Store test, and AutoBridge Phone 0.8.27 from the link above. Settings says whether the two are the right pair.
 - In line with the Dev AutoBridge test builds (0.8.40-0.8.57-dev, tested in the truck).
