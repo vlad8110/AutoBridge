@@ -23,7 +23,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       # The truck app's Kotlin and both apps' tests need no native libraries, so this check stays fast.
       - run: ./gradlew --no-configuration-cache :app:testDebugUnitTest :phone:testDebugUnitTest :app:compileDebugKotlin :phone:assembleDebug
       - if: failure()
@@ -44,7 +44,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - name: NDK and CMake the app pins
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "cmake;3.22.1" > /dev/null
       # OpenSSL, protobuf and Boost take about 10 minutes; they only change when the script does.
