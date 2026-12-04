@@ -193,7 +193,7 @@ class TruckBar(context: Context) : FrameLayout(context) {
         gearIcon.set(b.gear, b.gearWord, b.brakeOn, b.mid.takeIf { b.showSpeed && it != "—" })
         rangeIcon.set(b.range, b.rangeUnit, b.energy.replace(" / ", "/"), b.percent.toIntOrNull())
         val miles = t.miles ?: Truck.localeMiles(); val trip = Trip.now; val meters = trip.meters(t.odometerKm)
-        tripIcon.set(Trip.perKwh(trip.wh, meters, miles), CardText.trip(meters, miles).removePrefix("Trip "), trip.wh, miles)
+        tripIcon.set(Trip.perKwh(trip.usedWh, meters, miles), CardText.trip(meters, miles).removePrefix("Trip "), trip.usedWh, miles)
         meterLeft.text = b.meterLeft; meterCenter.text = b.meterCenter; meterRight.text = b.meterRight
         meter.from = b.meterFrom; meter.to = b.meterTo; meter.mark = b.meterMark; meter.gm = b.meterIcons
         meter.fill = if (b.meterTone == BarText.Tone.BAD) RED else GREEN; meter.invalidate()
@@ -263,21 +263,21 @@ class TruckBar(context: Context) : FrameLayout(context) {
             c.restore()
         }
 
-        /** Driving: a row of short bars lit from zero (a quarter in) to the power now: red to the right for power, green to the left for regen. */
+        /** Driving: a row of thin bars lit from zero (a quarter in) to the power now: red to the right for power, green to the left for regen. */
         private fun drawGm(c: Canvas) {
-            val h = height.toFloat(); val step = width.toFloat() / BARS; val bar = step * 0.55f
+            val h = height.toFloat(); val step = width.toFloat() / BARS; val bar = step * 0.45f
             p.style = Paint.Style.FILL
             val zero = (BarText.METER_ZERO * BARS).roundToInt()
             for (i in 0 until BARS) {
                 val mid = (i + 0.5f) / BARS
-                // The crossover from regen to power: always white and taller, so zero is easy to find.
-                if (i == zero) { p.color = WHITE; c.drawRect(i * step + (step - bar * 1.3f) / 2, h * 0.12f, i * step + (step + bar * 1.3f) / 2, h * 0.92f, p); continue }
+                // The crossover from regen to power: taller, so zero is easy to find; white only at 0 kW, else red or green like the rest.
+                if (i == zero) { p.color = if (to > from) fill else WHITE; c.drawRect(i * step + (step - bar * 1.3f) / 2, h * 0.12f, i * step + (step + bar * 1.3f) / 2, h * 0.92f, p); continue }
                 p.color = if (to > from && mid in from..to) fill else 0xFF2A2D31.toInt()
                 c.drawRect(i * step + (step - bar) / 2, h * 0.3f, i * step + (step + bar) / 2, h * 0.8f, p)
             }
         }
 
-        companion object { const val BARS = 40 }  // 10 on the regen side, 30 on the power side
+        companion object { const val BARS = 80 }  // 20 on the regen side (7.5 kW each), 60 on the power side (about 7 kW each)
     }
 
     /**

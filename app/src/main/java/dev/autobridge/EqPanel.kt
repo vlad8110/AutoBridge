@@ -175,7 +175,7 @@ class EqPanel(context: Context, private val k: Float, private val gm: Boolean, p
                 }, LinearLayout.LayoutParams(0, -2, 1f))
                 // Android Auto (nearest the driver), EQ on/off, the pencil (shows or hides the fader caps in Park; while
                 // driving they're always hidden), light colours, the crossover, mono bass, even volume, then the gear back to settings.
-                addView(aa, LinearLayout.LayoutParams(px(150), px(110)).apply { marginEnd = px(22) })
+                addView(aa, LinearLayout.LayoutParams(px(220), px(110)).apply { marginEnd = px(22) })  // wider than the rest: an easier target while driving
                 addView(power, LinearLayout.LayoutParams(px(150), px(110)))
                 addView(adjust, LinearLayout.LayoutParams(px(150), px(110)).apply { marginStart = px(22) })
                 addView(colors, LinearLayout.LayoutParams(px(190), px(110)).apply { marginStart = px(22) })

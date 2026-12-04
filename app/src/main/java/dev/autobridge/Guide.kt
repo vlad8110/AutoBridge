@@ -37,9 +37,9 @@ object Guide {
     }
 
     /** Settings' Read me: the same guide, closed with Close. */
-    fun readMe(c: Context) { show(c, "Read me", "Close") {} }
+    fun readMe(c: Context) { hide(); shown = show(c, "Read me", "Close") {} }  // kept, so driving off puts it away too
 
-    /** Driving: put the welcome away; it comes back at the next stop until I agree. */
+    /** Driving: put the guide away; the welcome comes back at the next stop until I agree, Read me doesn't. */
     fun hide() { shown?.dismiss(); shown = null }
 
     private fun show(c: Context, title: String, ok: String, onOk: () -> Unit): Dialog {

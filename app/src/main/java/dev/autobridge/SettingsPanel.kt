@@ -42,21 +42,17 @@ class SettingsPanel(
     /** Typed once into AutoBridge Phone: proves to each side it's talking to the other, not someone else on the hotspot. */
     private val pairing = sysValue().apply {
         typeface = Typeface.MONOSPACE; text = masked(s.pairCode)
-        contentDescription = "Pairing code, hidden. Press and hold in Park to show it"
-        // TalkBack sends a long press, not a held touch: show it for 8 s.
-        setOnLongClickListener {
-            if (BridgeService.instance?.moving == false) { text = s.pairCode; postDelayed({ text = masked(s.pairCode) }, 8000) } else toast("Park the truck to see the pairing code")
-            true
-        }
-        // The code proves the truck and phone to each other: hidden in photos and screenshots, shown only while held in Park.
-        setOnTouchListener { v, e ->
-            when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> when (BridgeService.instance?.moving) { false -> text = s.pairCode; null -> toast("Open AutoBridge once, then try again"); else -> toast("Park the truck to see the pairing code") }
-                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { text = masked(s.pairCode); v.performClick() }
+        contentDescription = "Pairing code, hidden. Tap in Park to show it for 3 minutes"
+        // The code proves the truck and phone to each other: hidden in photos and screenshots, shown 3 minutes per tap in Park.
+        setOnClickListener {
+            when (BridgeService.instance?.moving) {
+                false -> { text = s.pairCode; contentDescription = "Pairing code ${s.pairCode.toCharArray().joinToString(" ")}, shown for 3 minutes"; removeCallbacks(hideCode); postDelayed(hideCode, 3 * 60_000L) }
+                null -> toast("Open AutoBridge once, then try again")
+                true -> toast("Park the truck to see the pairing code")
             }
-            true
         }
     }
+    private val hideCode: Runnable = Runnable { pairing.text = masked(s.pairCode); pairing.contentDescription = "Pairing code, hidden. Tap in Park to show it for 3 minutes" }
     private lateinit var eqButton: View
     private lateinit var aaGlyph: GlyphView
     private val hotspot = text(30f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
@@ -242,7 +238,7 @@ class SettingsPanel(
                 Gm.item(context, k, Gm.Icon.TRASH, "Forget", 36f, 72) { confirmForget() },
             ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
             addView(gap(18))
-            addView(Gm.text(context, k, 34f, Gm.DIM).apply { text = "Pairing code, for AutoBridge Phone · hold to show" })
+            addView(Gm.text(context, k, 34f, Gm.DIM).apply { text = "Pairing code, for AutoBridge Phone · tap to show" })
             addView(pairing.size(78f).apply { typeface = Fonts.of(context, Fonts.MEDIUM); letterSpacing = 0.14f })
             addView(Gm.item(context, k, Gm.Icon.PENCIL, "New code", 36f, 72) { confirmNewCode() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(4) })
             addView(gap(18))
@@ -339,6 +335,7 @@ class SettingsPanel(
      *  without the restart a shape change needs (that waits for the next close, or the next connection). */
     fun movingChanged() {
         eqPanel.refresh()
+        if (locked()) { pairing.removeCallbacks(hideCode); hideCode.run() }  // driving off hides a shown code
         // A parked-only reminder: put away while driving, back at the next stop until Got it.
         driverMapBox?.let { if (locked()) it.hide() else it.show() }
         if (locked() && visibility == VISIBLE && eqPanel.visibility != VISIBLE) { visibility = GONE; onClosed() }  // the EQ stays, presets only

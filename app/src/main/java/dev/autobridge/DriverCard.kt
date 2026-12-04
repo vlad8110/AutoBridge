@@ -169,7 +169,7 @@ class DriverCard(c: Context) : LinearLayout(c) {
         // The odometer when the truck shares it, else the distance added up from the speed.
         val tr = Trip.now; val meters = tr.meters(t.odometerKm)
         trip.text = CardText.trip(meters, miles)
-        efficiency.text = Trip.efficiency(tr.wh, meters, miles) ?: ""
+        efficiency.text = Trip.efficiency(tr.usedWh, meters, miles) ?: ""
         val r = ClusterNav.route
         val left = if (r.active) CardText.arriveBattery(t.batteryPercent, t.rangeM, r.destMeters) else null
         arrive.text = left?.let { "Arrive $it%" } ?: ""
@@ -290,8 +290,10 @@ class DriverCard(c: Context) : LinearLayout(c) {
         val at = state?.let { it.position + if (it.state == PlaybackState.STATE_PLAYING) SystemClock.elapsedRealtime() - it.lastPositionUpdateTime else 0 } ?: 0
         progress.visibility = if (length > 0) VISIBLE else INVISIBLE
         // The wave rolls only while parked (every car): a moving line beside the speed pulls the eye while driving.
-        val rolling = state?.state == PlaybackState.STATE_PLAYING && BridgeService.instance?.moving == false
-        if (length > 0) progress.set((at.toFloat() / length).coerceIn(0f, 1f), null, wavy = true, moving = rolling)
+        // Sierra: while driving it stays a wave, just still (Silverado: flat).
+        val playing = state?.state == PlaybackState.STATE_PLAYING
+        val rolling = playing && BridgeService.instance?.moving == false
+        if (length > 0) progress.set((at.toFloat() / length).coerceIn(0f, 1f), null, wavy = true, moving = rolling, still = playing && !silverado)
         mediaRow.visibility = VISIBLE
         mediaRow.alpha = if (state?.state == PlaybackState.STATE_PLAYING) 1f else 0.6f  // paused (Silverado): dimmed
         showApp(NowPlaying.source)
@@ -311,11 +313,12 @@ class DriverCard(c: Context) : LinearLayout(c) {
         private var mark: Float? = null
         private var wavy = false
         private var moving = false
+        private var still = false  // a wave that doesn't roll
         private val tick = Runnable { invalidate() }
 
-        fun set(f: Float, limit: Float?, wavy: Boolean, moving: Boolean) {
-            if (f == fill && limit == mark && wavy == this.wavy && moving == this.moving) return
-            fill = f; mark = limit; this.wavy = wavy; this.moving = moving; invalidate()
+        fun set(f: Float, limit: Float?, wavy: Boolean, moving: Boolean, still: Boolean = false) {
+            if (f == fill && limit == mark && wavy == this.wavy && moving == this.moving && still == this.still) return
+            fill = f; mark = limit; this.wavy = wavy; this.moving = moving; this.still = still; invalidate()
         }
 
         override fun onDraw(c: Canvas) {
@@ -333,12 +336,12 @@ class DriverCard(c: Context) : LinearLayout(c) {
             if (x + gap < w - line / 2) c.drawLine(x + gap, mid, w - line / 2, mid, p)
             // Played: a wave, rolling while it plays.
             p.color = WHITE
-            val amp = if (moving) height * 0.5f - line else 0f
+            val amp = if (moving || still) height * 0.5f - line else 0f
             if (x - gap > line / 2) {
                 if (amp <= 0f) c.drawLine(line / 2, mid, x - gap, mid, p)
                 else {
                     val length = height * 2.4f
-                    val phase = (android.os.SystemClock.uptimeMillis() % 2000L) / 2000f * 2 * Math.PI.toFloat()
+                    val phase = if (!moving) 0f else (android.os.SystemClock.uptimeMillis() % 2000L) / 2000f * 2 * Math.PI.toFloat()
                     wave.reset()
                     var px = line / 2
                     wave.moveTo(px, mid)
