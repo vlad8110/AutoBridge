@@ -33,6 +33,17 @@ class TripTest {
         assertEquals("2.4 mi/kWh", Trip.efficiency(s.wh, 7.7f * 1609.344f, miles = true))
     }
 
+    @Test fun powerFillsTheGapUntilTheNextBatteryReading() {
+        // 30 kW for 100 s is 833 Wh the battery reading hasn't shown yet.
+        var s = Trip.power(Trip.State(wh = 60f), 30_000_000f, 100f, charging = false)
+        assertEquals(893f, s.usedWh, 0.5f)
+        assertEquals(s, Trip.power(s, 30_000_000f, 600f, charging = false))  // a gap (asleep) adds nothing
+        assertEquals(s, Trip.power(s, -50_000_000f, 10f, charging = true))   // nor does charging
+        s = Trip.battery(s, 150_000f, 149_170f, charging = false)            // the reading replaces the estimate
+        assertEquals(890f, s.usedWh, 0.5f)
+        assertEquals(0f, s.pendingWh)
+    }
+
     @Test fun efficiencyInTheTrucksUnits() {
         assertEquals("2.0 mi/kWh", Trip.efficiency(13_650f, 27.3f * 1609.344f, miles = true))  // GM's own Current Trip photo
         assertEquals("3.5 km/kWh", Trip.efficiency(9200f, 32_000f, miles = false))

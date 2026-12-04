@@ -66,12 +66,16 @@ class RelayService : Service() {
     private var waitingAa: Socket? = null
     private var waitingAaSince = 0L
     private var waitingCar: Socket? = null
+    private var waitingCarCode: String? = null
     @Volatile private var running = true
     private val servers = mutableListOf<ServerSocket>()
     /** The address the truck's session came from; only it may send logs or hold the log-request line. */
     @Volatile private var carAddress: InetAddress? = null
     /** This phone's own address on that network: on another Wi-Fi (a hotel) a device that took the truck's old address doesn't count. */
     @Volatile private var phoneAddress: InetAddress? = null
+    private data class SetupKey(val truck: InetAddress, val phone: InetAddress, val code: String)
+    /** The code the truck now running Android Auto proved; its Wi-Fi answer then needs only that one. */
+    @Volatile private var setupKey: SetupKey? = null
     /** Counts sessions, so an old pipe ending late can't mark a newer session stopped. */
     private var sessions = 0
 
@@ -158,7 +162,7 @@ class RelayService : Service() {
     }
 
     /** Holds whichever side arrives first; a newer socket replaces an older waiting one (car sockets are paired first). */
-    private fun offer(aa: Socket? = null, car: Socket? = null) {
+    private fun offer(aa: Socket? = null, car: Socket? = null, code: String? = null) {
         val pair = synchronized(lock) {
             aa?.let {
                 val waiting = waitingAa
@@ -172,7 +176,7 @@ class RelayService : Service() {
                 }
                 waiting?.close(); aaFirstByte = -1; waitingAa = it; waitingAaSince = android.os.SystemClock.elapsedRealtime()
             }
-            car?.let { waitingCar?.close(); waitingCar = it }
+            car?.let { waitingCar?.close(); waitingCar = it; waitingCarCode = code }
             // Any app on this phone can connect here, not just Android Auto (nothing tells them apart), but Android Auto
             // connects only once the truck has invited it, seconds before the truck arrives. A connection parked here
             // longer is dropped, so a stray app can't sit waiting to be handed the truck.
@@ -186,6 +190,8 @@ class RelayService : Service() {
             waitingCar = null
             carAddress = c.inetAddress  // set only once Android Auto really runs through it: a stray connect can't claim it
             phoneAddress = c.localAddress
+            setupKey = waitingCarCode?.let { SetupKey(c.inetAddress, c.localAddress, it) }
+            waitingCarCode = null
             aaRunning = true
             Triple(a, c, ++sessions)
         }
@@ -208,11 +214,11 @@ class RelayService : Service() {
         }
         val codes = WifiDetails.pairCodes(this)
         val passwords = WifiDetails.savedPasswords(this)
-        val ok = (codes.isNotEmpty() || passwords.isNotEmpty()) && try {
+        val secret = if (codes.isEmpty() && passwords.isEmpty()) null else try {
             s.soTimeout = 5000
-            Pairing.phone(s, codes, passwords) != null
-        } catch (_: IOException) { false }
-        if (!ok) {
+            Pairing.phone(s, codes, passwords)
+        } catch (_: IOException) { null }
+        if (secret == null) {
             runCatching { s.close() }
             return say(when {
                 codes.isEmpty() && passwords.isEmpty() -> "The truck connected, but no pairing code is saved here: tap Pairing code"
@@ -222,14 +228,16 @@ class RelayService : Service() {
         }
         s.soTimeout = 0
         say("The truck connected")
-        offer(car = s)
+        if (secret in codes) WifiDetails.addPairCode(this, secret)  // newest = last used: it stays among the codes that sign a Wi-Fi answer
+        offer(car = s, code = secret)
     }
 
     /** A truck without Wi-Fi details asks for the hotspot we're on; only answered once its password is saved here. */
     private fun sendSetup(s: Socket) = s.use {
         // A truck first sends a nonce; the answer is then signed with the pairing code, so the truck can tell it's us.
         val nonce = runCatching { it.soTimeout = 3000; ByteArray(16).also { b -> java.io.DataInputStream(it.getInputStream()).readFully(b) } }.getOrNull()
-        val codes = WifiDetails.pairCodes(this)
+        val authenticatedCode = setupKey?.takeIf { it.truck == s.inetAddress && it.phone == s.localAddress }?.code
+        val codes = WifiDetails.setupCodes(WifiDetails.pairCodes(this), authenticatedCode)
         val located = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val now = runCatching { WifiDetails.current(getSystemService(android.net.wifi.WifiManager::class.java)) }.getOrNull()
         val d = WifiDetails.pick(now, WifiDetails.remembered(this), WifiDetails.savedHotspots(this).size)
@@ -284,7 +292,7 @@ class RelayService : Service() {
             try { from.getInputStream().copyTo(to.getOutputStream(), 64 * 1024) } catch (_: IOException) {}
             runCatching { a.close() }
             runCatching { b.close() }
-            synchronized(lock) { if (session == sessions) aaRunning = false }
+            synchronized(lock) { if (session == sessions) { aaRunning = false; setupKey = null } }  // the next truck may reuse these addresses
             say("Android Auto stopped. Waiting for the truck.")
         }
         copy(a, b)

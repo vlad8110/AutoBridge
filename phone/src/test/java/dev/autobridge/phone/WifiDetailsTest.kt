@@ -89,10 +89,10 @@ class SetupMessageTest {
         assertEquals(shown, WifiDetails.pick(shown, last, trucks = 2))
     }
 
-    @Test fun savedCodesStayFewEnoughForTheTrucksWiFiAnswer() {
+    @Test fun addingKeepsEveryTruckAndTheWiFiAnswerFits() {
         assertEquals(listOf("A", "B"), WifiDetails.withCode(listOf("A"), "B"))
         assertEquals(listOf("B", "A"), WifiDetails.withCode(listOf("A", "B"), "A"))  // typed again: newest, not twice
-        assertEquals(listOf("2", "3", "4", "5"), WifiDetails.withCode(listOf("1", "2", "3", "4"), "5"))
+        assertEquals(listOf("1", "2", "3", "4", "5"), WifiDetails.withCode(listOf("1", "2", "3", "4"), "5"))  // adding never drops a truck
         // The longest answer (32-letter name, 63-letter password, version line) with every code's proof fits in 1 KB.
         val longest = WifiDetails("N".repeat(32), "02:1a:2b:3c:4d:5e", 5805).setupMessage("p".repeat(63)) + "PHONE-VERSION 0.8.61-dev 2026-12-02\n"
         val codes = (1..WifiDetails.MAX_CODES).map { Pairing.newCode() }
