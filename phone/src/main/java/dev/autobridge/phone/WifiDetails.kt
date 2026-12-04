@@ -33,17 +33,22 @@ data class WifiDetails(val ssid: String, val bssid: String, val frequencyMhz: In
          * can drive several trucks: each one proves it knows one of these. Before "codes", each was saved under its own key
          * ("code" for the older single one).
          */
-        fun pairCodes(context: android.content.Context): List<String> = pairing(context).let { p ->
-            p.getString("codes", null)?.split("\n")?.filter { it.isNotEmpty() } ?: p.all.values.filterIsInstance<String>().distinct()
-        }
+        fun pairCodes(context: android.content.Context): List<String> = savedCodes(pairing(context).all)
+        /** Updating must keep every existing pairing, including older installs with more than four codes. */
+        internal fun savedCodes(stored: Map<String, *>): List<String> =
+            (stored["codes"] as? String)?.split("\n")?.filter { it.isNotEmpty() } ?: stored.values.filterIsInstance<String>().distinct()
+        /** The connected truck has proved its code. Only its proof is needed; before that, keep the reply bounded. */
+        internal fun setupCodes(codes: List<String>, authenticatedCode: String?): List<String> =
+            authenticatedCode?.takeIf { it in codes }?.let { listOf(it) } ?: codes.takeLast(MAX_CODES)
         fun addPairCode(context: android.content.Context, code: String) {
             val codes = withCode(pairCodes(context), code)
             pairing(context).edit().clear().putString("codes", codes.joinToString("\n")).apply()
         }
         fun forgetPairCodes(context: android.content.Context) = pairing(context).edit().clear().apply()
-        /** [code] moved to the newest end, keeping the newest [MAX_CODES]: each signs a line of the truck's 1 KB Wi-Fi answer. */
-        fun withCode(codes: List<String>, code: String) = (codes - code + code).takeLast(MAX_CODES)
-        const val MAX_CODES = 4
+        /** [code] moved to the newest end; every other truck's code stays. [setupCodes] keeps the Wi-Fi answer small. */
+        fun withCode(codes: List<String>, code: String) = codes - code + code
+        /** Codes that sign a Wi-Fi answer before the truck has proved one: each is a line of the truck's 1 KB read. */
+        const val MAX_CODES = 12  // shortcut: a 13th truck not used lately misses its pre-connect Test; past 12, the truck must send which code it wants
         private fun pairing(context: android.content.Context) = context.getSharedPreferences("pairing", android.content.Context.MODE_PRIVATE)
         fun setPassword(context: android.content.Context, ssid: String, password: String) =
             context.getSharedPreferences("hotspots", android.content.Context.MODE_PRIVATE).edit().putString(ssid, password).apply()

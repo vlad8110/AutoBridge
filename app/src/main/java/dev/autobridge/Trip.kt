@@ -13,9 +13,12 @@ object Trip {
     const val NEW_TRIP_MS = 10 * 60_000L
 
     /** [startKm]: the odometer when the trip began; [speedM]: metres added up from the speed (trucks that don't share the
-     *  odometer); [wh]: energy out of the battery, regen taken back off; [parkedAt]: when it went into Park, 0 while not in Park. */
-    data class State(val startKm: Float? = null, val speedM: Float = 0f, val wh: Float = 0f, val parkedAt: Long = 0L) {
+     *  odometer); [wh]: energy out of the battery, regen taken back off; [parkedAt]: when it went into Park, 0 while not in Park;
+     *  [pendingWh]: power x time since the last battery reading (not saved). */
+    data class State(val startKm: Float? = null, val speedM: Float = 0f, val wh: Float = 0f, val parkedAt: Long = 0L, val pendingWh: Float = 0f) {
         fun meters(odoKm: Float?): Float = if (startKm != null && odoKm != null) (odoKm - startKm) * 1000 else speedM
+        /** What the display shows: the battery's own count plus the estimate since its last reading. */
+        val usedWh get() = wh + pendingWh
     }
 
     /** The gear at [now]: Park starts the clock; leaving Park after more than 10 minutes in it starts a new trip at [odoKm]. */
@@ -26,9 +29,18 @@ object Trip {
     }
 
     /** The battery went from [before] to [after] Wh: a drop is energy used, a rise (regen) gives some back; nothing while
-     *  charging. Power x time missed about 30% on the Sierra: it only sends whole kW, and only when the number changes. */
-    fun battery(s: State, before: Float?, after: Float?, charging: Boolean): State =
-        if (before == null || after == null || charging) s else s.copy(wh = s.wh + before - after)
+     *  charging. Power x time missed about 30% on the Sierra: it only sends whole kW, and only when the number changes.
+     *  A reading replaces the [State.pendingWh] estimate. */
+    fun battery(s: State, before: Float?, after: Float?, charging: Boolean): State = when {
+        after == null -> s
+        before == null || charging -> s.copy(pendingWh = 0f)
+        else -> s.copy(wh = s.wh + before - after, pendingWh = 0f)
+    }
+
+    /** [mw] (the truck's power, regen negative) held for [sec]. The Sierra reads the battery only every ~100 s, in 10 Wh
+     *  steps, so without this the trip misses up to 100 s of driving: 22.9 mi/kWh at 1.4 mi against GM's 2.1 (2026-12-03). */
+    fun power(s: State, mw: Float?, sec: Float, charging: Boolean): State =
+        if (mw == null || charging || sec !in 0f..120f) s else s.copy(pendingWh = s.pendingWh + mw * sec / 3_600_000f)
 
     /** Miles (or km) per kWh; null for the first half mile, while the number still jumps around. */
     fun perKwh(wh: Float, meters: Float, miles: Boolean): Float? =
