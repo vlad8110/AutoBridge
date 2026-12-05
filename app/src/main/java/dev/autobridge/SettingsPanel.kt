@@ -481,8 +481,8 @@ class SettingsPanel(
         minWidth = px(120); setPadding(px(22), 0, px(22), px(6))
     }
 
-    /** All but the last 4 characters as dots, dashes kept: enough to match it with the phone, not enough to use. */
-    private fun masked(code: String) = code.mapIndexed { i, ch -> if (ch == '-' || i >= code.length - 4) ch else '•' }.joinToString("")
+    /** Every character as a dot, dashes kept: screenshots and photos show none of it (4 shown letters cut an older 12-letter code to 8 to guess). */
+    private fun masked(code: String) = code.map { if (it == '-') it else '•' }.joinToString("")
 
     enum class Glyph { EQ, AA, EDIT }
 
