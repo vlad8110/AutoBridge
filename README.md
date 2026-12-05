@@ -109,7 +109,7 @@ Tap **Android Auto** (or use the back gesture) to go back.
 - **Truck hotspot:** **Test** checks the saved details against the phone's, **Edit** changes them,
   **Forget** clears them. **Force close** (asks first) stops AutoBridge until you open it again.
 - **Truck app / Phone app** versions, with **right pair ✓** or what to update.
-- **Pairing code** (hold to show, in Park) and **New code**, which locks out a lost or sold phone
+- **Pairing code** (tap in Park to show it for 3 minutes) and **New code**, which locks out a lost or sold phone
   (type the new code into AutoBridge Phone afterwards).
 - **Battery card:** charge level and limit, range and energy; while charging, the power, time to
   the limit and the current limit.
@@ -129,7 +129,7 @@ The same settings in GM's look, all on one screen with nothing to scroll:
 ![Android Auto across the Silverado EV's wide screen](docs/screenshots/silverado-android-auto.png)
 
 - Left: the car's name (SILVERADO EV or VISTIQ), the phone, **Truck hotspot** (**Check Wi-Fi**,
-  **Edit**, **Forget**), the **pairing code** (hold to show) and **New code**, and both app versions.
+  **Edit**, **Forget**), the **pairing code** (tap to show) and **New code**, and both app versions.
 - Right: **Android Auto**, **Equalizer**, **Voice**, **Send Log**, **Force Close**; under Screen:
   **Status Bar**, **HD Picture**, **Clock**, **Signal**, **Battery** (a blue dash means on); and
   **Android Auto Size** with **Smaller** and **Bigger** (tap the number for Auto).

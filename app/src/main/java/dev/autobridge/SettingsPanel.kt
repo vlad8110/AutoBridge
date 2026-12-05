@@ -67,7 +67,7 @@ class SettingsPanel(
     private val truckName = text(76f, light = true).apply { letterSpacing = 0.26f }
     private val gmDot = View(context)
     private val gmSize = Gm.text(context, k, 62f, weight = Fonts.MEDIUM).apply { gravity = Gravity.CENTER }
-    private val gmLayout = Gm.text(context, k, 30f, Gm.DIM)
+    private val gmLayout = Gm.text(context, k, 40f, Gm.DIM)
     private val eqPanel: EqPanel = EqPanel(context, k, silverado) { eqPanel.close(); this@SettingsPanel.close() }
 
     init {
@@ -119,10 +119,10 @@ class SettingsPanel(
                 orientation = LinearLayout.VERTICAL
                 for ((key, value) in listOf("Truck app" to version, "Phone app" to phoneApp, "Picture" to picture, "Sound" to sound, "Pairing code" to pairing)) {
                     addView(LinearLayout(context).apply {
-                        addView(text(22f, MUTED).apply { text = if (value === pairing) "Pairing code (hold to show)" else key; gravity = Gravity.CENTER_VERTICAL }, LinearLayout.LayoutParams(px(190), -1))
+                        addView(text(22f, MUTED).apply { text = if (value === pairing) "Pairing code (tap to show)" else key; gravity = Gravity.CENTER_VERTICAL }, LinearLayout.LayoutParams(px(190), -1))
                         addView(value, LinearLayout.LayoutParams(0, -2, 1f))
                         if (value === pairing) {
-                            value.minHeight = px(96); value.gravity = Gravity.CENTER_VERTICAL  // a finger-tall strip to hold
+                            value.minHeight = px(96); value.gravity = Gravity.CENTER_VERTICAL  // a finger-tall strip to tap
                             addView(small("New code") { confirmNewCode() }, LinearLayout.LayoutParams(-2, px(96)))
                         }
                     }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
@@ -137,9 +137,10 @@ class SettingsPanel(
             orientation = LinearLayout.VERTICAL
             addView(batteryPanel, LinearLayout.LayoutParams(-1, -2))  // no heading: it's plainly the battery
             addView(text(34f).apply { text = "DISPLAY"; letterSpacing = 0.22f }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(26) })
-            addView(text(26f, MUTED).apply { text = "Changes restart Android Auto when you go back to it." },
+            addView(text(26f, MUTED).apply { text = "Lit buttons are on. Changes restart Android Auto when you go back to it." },
                 LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(2); bottomMargin = px(16) })
-            addView(row(text(40f).apply { text = "Screen" }, text(26f, MUTED).apply { text = "Lit: on" },
+            // No title: on the Sierra the 4 buttons need the whole width (a title was squeezed to "⋯"); DISPLAY above names it.
+            addView(row(text(40f).apply { visibility = GONE }, text(26f, MUTED).apply { visibility = GONE },
                 toggle("Truck bar", "Battery, range, speed and power under Android Auto", { s.barEnabled }) { s.barEnabled = it },
                 toggle("Status bar", "Time, phone and alerts at the top. Off gives Android Auto the space", { s.statusBarShown }) { s.statusBarShown = it },
                 toggle("HD picture", "1440p (H.265), drops to 1080p by itself", { s.hevcEnabled }) { s.hevcEnabled = it },
@@ -266,7 +267,7 @@ class SettingsPanel(
             )))
             addView(gap(30))
             // No truck bar here: GM's own bar sits at the bottom of the Silverado's screen.
-            addView(group("Screen", Gm.text(context, k, 38f, Gm.DIM).apply { text = "Changes restart Android Auto when you go back to it" }, row(
+            addView(group("Screen", Gm.text(context, k, 40f, Gm.DIM).apply { text = "Changes restart Android Auto when you go back to it" }, row(
                 toggleItem(Gm.Icon.STATUS, "Status Bar", "Time, phone and alerts at the top. Off gives Android Auto the space", { s.statusBarShown }) { s.statusBarShown = it },
                 toggleItem(Gm.Icon.HD, "HD Picture", "1440p (H.265), drops to 1080p by itself", { s.hevcEnabled }) { s.hevcEnabled = it },
                 iconItem(Settings.HIDE_CLOCK, Gm.Icon.CLOCK, "Clock"),
@@ -280,7 +281,6 @@ class SettingsPanel(
                 addView(LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                     addView(gmSize)
-                    addView(Gm.text(context, k, 30f, Gm.DIM).apply { text = "Smaller or Bigger changes it"; gravity = Gravity.CENTER })
                     setOnClickListener { s.aaDpi = 0; shapeChanged = true; refresh() }  // back to Auto
                     contentDescription = "Android Auto size. Tap for Auto"
                 }, LinearLayout.LayoutParams(0, -2, 1.6f))
@@ -436,7 +436,7 @@ class SettingsPanel(
         forgetDialog = TruckDialog.show(context, "Make a new pairing code?",
             "Any phone that knows the old code stops connecting. Then type the new code into AutoBridge Phone, under Pairing code.",
             ok = "New code", width = 1200) {
-            s.newPairCode(); pairing.text = masked(s.pairCode); toast("New pairing code made. Hold it to see it"); true
+            s.newPairCode(); pairing.text = masked(s.pairCode); toast("New pairing code made. Tap it in Park to see it"); true
         }
     }
 
