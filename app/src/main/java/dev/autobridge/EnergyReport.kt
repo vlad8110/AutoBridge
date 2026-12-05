@@ -356,8 +356,11 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
     }
     private fun kwScaleOf(s: EnergySession, other: EnergySession?): Triple<Float, Float, Float> {
         val values = (s.points + other?.points.orEmpty()).mapNotNull(::kw)
-        val min = if (kind == EnergyKind.CHARGE) 0f else minOf(0f, values.minOrNull() ?: 0f)
-        val top = max(20f, values.maxOrNull() ?: 0f)
+        val charge = kind == EnergyKind.CHARGE
+        // A drive is drawn the same size up and down, so zero sits in the middle (owner's "option one").
+        val reach = max(20f, maxOf(values.maxOrNull() ?: 0f, -(values.minOrNull() ?: 0f)))
+        val min = if (charge) 0f else -reach
+        val top = if (charge) max(20f, values.maxOrNull() ?: 0f) else reach
         val rough = (top - min) / 4
         val step = when { rough <= 10 -> 10f; rough <= 25 -> 25f; rough <= 50 -> 50f; rough <= 100 -> 100f; else -> ceil(rough / 100) * 100 }
         return Triple(floor(min / step) * step, ceil(top / step) * step, step)
@@ -470,13 +473,14 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
                 ink.reset(0xFF262B2F.toInt(), Paint.Style.STROKE, px(1).coerceAtLeast(1).toFloat()); c.drawLine(left, y(v), right, y(v), paint)
                 ink.text(c, (if (!charging && v > 0) "+" else "") + v.roundToInt(), left - px(14), y(v) + px(8), 22f, if (!charging && v < 0) GREEN else 0xFFB8BEC2.toInt(), Paint.Align.RIGHT)
             }
-            ink.text(c, "kW", left - px(14), top - px(if (charging && !soc) 50 else 18), 22f, MUTED, Paint.Align.RIGHT)  // above the % marks
+            if (charging) ink.text(c, "kW", left - px(14), top - px(if (!soc) 50 else 18), 22f, MUTED, Paint.Align.RIGHT)  // above the % marks
+            else axisTitle(c, "Power (kW)", px(34).toFloat())
             val mphTop = if (charging) 0f else max(10f, s.points.mapNotNull(::speedOf).maxOrNull() ?: 0f).let { ceil(it / 10) * 10 }
             fun sy(v: Float) = bottom - v / mphTop * (bottom - top)
             if (!charging) {
                 val every = if (mphTop <= 80) 10 else 20
                 for (v in 0..mphTop.toInt() step every) ink.text(c, "$v", right + px(16), sy(v.toFloat()) + px(8), 22f, 0xFFB8BEC2.toInt())
-                ink.text(c, if (miles()) "mph" else "km/h", right + px(16), top - px(18), 22f, MUTED)
+                axisTitle(c, "Speed (${if (miles()) "mph" else "km/h"})", right + px(82))
             }
             xTicks(c, charging)
             if (charging && !soc) percentTicks(c, s)
@@ -516,6 +520,12 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             }
         }
 
+        /** A side title turned on its end, centred on the graph's height. */
+        private fun axisTitle(c: Canvas, text: String, x: Float) {
+            val y = (top + bottom) / 2
+            c.save(); c.rotate(-90f, x, y); ink.text(c, text, x, y, 22f, MUTED, Paint.Align.CENTER); c.restore()
+        }
+
         /** A dark copy of the filled area, a little lower: the layer floats above the panel. */
         private fun depth(c: Canvas, area: Path) {
             c.save(); c.translate(0f, px(6).toFloat()); ink.reset(0x70000000); c.drawPath(area, paint); c.restore()
@@ -537,7 +547,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
                 item("Latest charge", lineMark(WHITE, false))
                 if (previous) item("Previous charge", lineMark(0xFFA9AEB2.toInt(), true))
             } else {
-                item("Power", boxMark(RED)); item("Regen", boxMark(GREEN)); item("Speed", lineMark(WHITE, false)); item("Avg", lineMark(0xFFC9CED2.toInt(), true))
+                item("Power (kW, +)", boxMark(RED)); item("Regen (kW, −)", boxMark(GREEN)); item("Speed (${if (miles()) "mph" else "km/h"})", lineMark(WHITE, false)); item("Avg", lineMark(0xFFC9CED2.toInt(), true))
             }
         }
 
