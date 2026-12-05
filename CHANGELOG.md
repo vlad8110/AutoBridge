@@ -3,6 +3,15 @@
 What changed in each AutoBridge version since the project went public (November 23, 2026).
 The truck app comes from the Play Store test. The phone app is on the [Releases](https://github.com/vlad8110/AutoBridge/releases) page; this link always downloads the newest one: https://github.com/vlad8110/AutoBridge/releases/latest/download/AutoBridge-Phone.apk
 
+## 0.8.31 (December 5, 2026, truck app and phone app)
+Update the truck app from the Play Store test. AutoBridge Phone 0.8.31 is recommended (link above); 0.8.30 still works with it. Older pairings and saved hotspots are kept. From the Dev AutoBridge test builds (0.8.64-0.8.68-dev, truck-tested), plus review fixes.
+- Drive and charging reports (Sierra): in Park, tap the middle of the truck bar for the last drive or charge, with power, regen and speed on one graph, pinch to zoom. The last 30 drives and 3 charges are kept.
+- Range goes down with the battery between the truck's own range updates, and after an app restart; a tap on the range brings the driver map forward.
+- Pairing code: tap in Park to show it for 3 minutes (driving hides it, TalkBack reads it); hidden, it shows no letters. Closing Settings or making a New code hides it.
+- Wi-Fi Test and Send log answer in a box with OK; only a short note while driving.
+- Phone app: Forget all asks first; updating keeps every saved pairing code; the Wi-Fi answer signs with the connected truck's code first, then the newest (up to 11), so a Test right after New code works and the answer always fits.
+- Fixes: Park look rechecks every second; the Forget box closes when you drive off; the Sierra Display row fits; Silverado hints are readable; the truck bar redraws only when something changes; energy reports handle a wrong clock at startup, a charge that ends while the truck sleeps, and a paused charge with the cable in.
+
 ## 0.8.30 (December 2, 2026, truck app and phone app)
 Update both apps: the truck app from the Play Store test, and AutoBridge Phone 0.8.30 from the link above. From the Dev AutoBridge test builds (0.8.61-0.8.62-dev).
 - One phone, several trucks: AutoBridge Phone keeps a pairing code for each truck. Pairing code now adds a truck's code instead of replacing the last one, says how many trucks are saved, and has Forget all.
