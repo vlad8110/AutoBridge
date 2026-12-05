@@ -101,16 +101,20 @@ object DriverMap {
     /** Set by BridgeService for the session; called on main when the driver display's surface comes or goes. */
     var onSurface: (() -> Unit)? = null
     private var screen: WeakReference<Activity>? = null
+    /** The map is on the driver display now (started and not covered by one of GM's pages). */
+    @Volatile var showing = false
+        private set
 
-    fun open(context: Context, s: Screen) {
+    /** [front]: the screen is already up; bring that one forward instead of making another (no new surface, no blank video). */
+    fun open(context: Context, s: Screen, front: Boolean = false) {
         runCatching {
             context.startActivity(Intent(context, DriverScreen::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or if (front) Intent.FLAG_ACTIVITY_REORDER_TO_FRONT else 0),
                 ActivityOptions.makeBasic().setLaunchDisplayId(s.id).toBundle())
         }.onFailure { Log.w(TAG, "driver map: could not open the screen on display ${s.id}: $it") }
     }
 
-    fun close() { screen?.get()?.finish(); screen = null }
+    fun close() { screen?.get()?.finish(); screen = null; showing = false }
 
     /** The driver display as AutoBridge draws it (map and card; not GM's gauges, drawn over it by GM), or null when it isn't up. Main thread. */
     fun shot(done: (android.graphics.Bitmap?) -> Unit) = (screen?.get() as? DriverScreen)?.shot(done) ?: done(null)
@@ -193,8 +197,8 @@ object DriverMap {
         override fun surfaceDestroyed(holder: SurfaceHolder) { if (screen?.get() === this) surfaceIs(null) }
 
         // Logged so a sent log shows what GM does to this screen when the driver switches its pages.
-        override fun onStart() { super.onStart(); Log.i(TAG, "driver map: screen shown") }
-        override fun onStop() { Log.i(TAG, "driver map: screen hidden"); super.onStop() }
+        override fun onStart() { super.onStart(); if (screen?.get() === this) showing = true; Log.i(TAG, "driver map: screen shown") }
+        override fun onStop() { if (screen?.get() === this) showing = false; Log.i(TAG, "driver map: screen hidden"); super.onStop() }
 
         override fun onDestroy() {
             Log.i(TAG, "driver map: screen closed")

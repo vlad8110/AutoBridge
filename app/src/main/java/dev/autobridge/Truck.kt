@@ -40,6 +40,13 @@ data class Truck(
     companion object {
         const val UNKNOWN = Int.MIN_VALUE
 
+        /**
+         * The truck's range scaled by the battery used since it sent it. The Sierra sends RANGE_REMAINING rarely
+         * (12/4: once at 5:04p, still 367 mi two hours and 19% later), so the bar showed about 100 mi too much.
+         */
+        fun scaledRange(readM: Float?, readWh: Float?, nowWh: Float?): Float? =
+            if (readM == null || readWh == null || nowWh == null || readWh <= 0f) readM else readM * nowWh / readWh
+
         /** Miles when the truck doesn't say: the countries that drive in miles. */
         fun localeMiles() = java.util.Locale.getDefault().country in setOf("US", "GB", "LR", "MM")
 

@@ -15,6 +15,14 @@ class TruckTest {
         assertArrayEquals(intArrayOf(10_000, 101, 1, 50, 321_869), t.toArray())
     }
 
+    @Test fun aStaleRangeFallsWithTheBattery() {
+        // 12/4: the truck said 592 km at 158 kWh and never again; at 113 kWh that is about 423 km, not 592.
+        assertEquals(423_312f, Truck.scaledRange(592_000f, 158_030f, 113_000f)!!, 1f)
+        assertEquals(592_000f, Truck.scaledRange(592_000f, 158_030f, 158_030f)!!, 0f)
+        assertEquals(592_000f, Truck.scaledRange(592_000f, null, 113_000f)!!, 0f)
+        assertNull(Truck.scaledRange(null, 158_030f, 113_000f))
+    }
+
     @Test fun gears() {
         assertEquals(listOf(0, 102, 101, 100, 1, 9), listOf(0x1, 0x2, 0x4, 0x8, 0x10, 0x1000).map(Truck::aaGear))
         assertNull(Truck.aaGear(0))
