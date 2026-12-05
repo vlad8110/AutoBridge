@@ -36,8 +36,8 @@ import kotlin.math.roundToInt
 import kotlin.math.tan
 
 /**
- * The weather, full screen over everything (the truck bar too), opened by holding P on the truck bar while parked
- * and closed with its Close button or by shifting out of Park. Seven days along the top; tapping one shows that day's
+ * The weather, full screen over everything (the truck bar too), opened by the temperature tile in any driving state
+ * and closed with its Close button or Back. Seven days along the top; tapping one shows that day's
  * hours, details and rain or snow, over a radar map. Laid out on the 1006 x 986 mockup and scaled to the screen.
  */
 class WeatherCard(c: Context) : FrameLayout(c) {
@@ -216,7 +216,7 @@ class WeatherCard(c: Context) : FrameLayout(c) {
 
     /** Opens over everything. Main thread. */
     fun open(t: Truck) {
-        if (fahrenheit == null) fahrenheit = t.miles ?: Truck.localeMiles()
+        if (fahrenheit == null) fahrenheit = t.fahrenheit ?: (java.util.Locale.getDefault().country == "US")
         sel = 0; visibility = VISIBLE; bringToFront()
         Weather.onUpdate = { show() }
         Weather.refresh(context, 10 * 60_000L)  // the minute forecast goes stale fast
@@ -229,9 +229,6 @@ class WeatherCard(c: Context) : FrameLayout(c) {
         visibility = GONE; Weather.onUpdate = null
         synchronized(tiles) { tiles.clear() }  // ~15 MB of map not kept for the rest of the drive
     }
-
-    /** Out of Park: Android Auto's map comes back. */
-    fun truck(t: Truck) { if (visibility == VISIBLE && t.gear?.let(Truck::gearName) != "P") close() }
 
     private fun deg(c: Double) = if (c.isNaN()) "—" else "${Weather.temp(c, f)}°"
     private fun amount(mm: Double) = when {

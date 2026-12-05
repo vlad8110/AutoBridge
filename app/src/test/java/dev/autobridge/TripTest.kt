@@ -87,4 +87,10 @@ class CallAndWeatherTest {
         assertEquals("night", Weather.sky(Weather.Forecast(sample("2026-11-30T22:00", 20.0, 0, day = false), emptyList(), emptyList(), emptyList()),
             java.time.LocalDateTime.parse("2026-11-30T22:10")))
     }
+
+    @Test fun aBatteryRiseInParkAfterChargingIsNotRegen() {
+        val parked = Trip.gear(Trip.State(wh = 500f), park = true, now = 1, odoKm = null)
+        assertEquals(500f, Trip.battery(parked, 159_170f, 159_320f, charging = false).wh, 0.5f)  // the charger's late reading
+        assertEquals(570f, Trip.battery(parked, 159_320f, 159_250f, charging = false).wh, 0.5f)  // a drop in Park still counts
+    }
 }
