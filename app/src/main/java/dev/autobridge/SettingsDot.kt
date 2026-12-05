@@ -44,8 +44,11 @@ class SettingsDot(c: Context, k: Float, private val onOpen: () -> Unit, private 
         super.onLayout(changed, l, t, r, b)
         // Starts in the empty stretch of Android Auto's bottom bar, between the mic and the app icons (its top-right
         // corner held Android Auto's own buttons). New keys, so a gear left in the old corner moves too.
-        if (changed) place(prefs.getFloat("gearX", 0.22f), prefs.getFloat("gearY", 0.97f))
+        if (changed) reposition()
     }
+
+    /** Back to its saved spot in the current screen area: also when that area changes size (truck bar on or off). */
+    fun reposition() = place(prefs.getFloat("gearX", 0.22f), prefs.getFloat("gearY", 0.97f))
 
     private fun place(fx: Float, fy: Float) {
         val p = parent as? android.view.View ?: return

@@ -335,6 +335,7 @@ class SettingsPanel(
      *  without the restart a shape change needs (that waits for the next close, or the next connection). */
     fun movingChanged() {
         eqPanel.refresh()
+        if (locked()) { forgetDialog?.dismiss(); forgetDialog = null }  // driving off closes the Park-only Forget box
         if (locked()) { pairing.removeCallbacks(hideCode); hideCode.run() }  // driving off hides a shown code
         // A parked-only reminder: put away while driving, back at the next stop until Got it.
         driverMapBox?.let { if (locked()) it.hide() else it.show() }

@@ -89,8 +89,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             addView(panel, FrameLayout.LayoutParams(-1, -1))
             dot = SettingsDot(context, if (Settings.silverado(context)) TruckDialog.dialogScale(context) else TruckDialog.scale(context), onOpen = { settingsPanel.open() }, onHold = { settingsPanel.openEq() })
             addView(dot)
-            addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
                 if (settled()) Settings(context).apply { viewW = r - l; viewH = b - t; edgeLaidOut = true }  // used for the next session
+                if (r - l != or - ol || b - t != ob - ot) dot.reposition()  // the gear's own frame doesn't change, so it wouldn't move by itself
                 fitSurface()
             }
         }

@@ -53,6 +53,10 @@ class BridgeService : Service() {
         /** Latest truck values, for the bar under Android Auto. */
         @Volatile var latestTruck = Truck()
         private var lastSpeedNs = 0L
+        // The truck's last range and the battery then; a re-read of the same stale value keeps the old battery.
+        // shortcut: not saved, so a range left over from before an app restart counts from the first battery reading.
+        private var rangeReadM: Float? = null
+        private var rangeReadWh: Float? = null
         private var lastPowerNs = 0L
         /** Name of the phone that last connected over Bluetooth (settings page). */
         @Volatile var phoneName: String? = null
@@ -557,6 +561,8 @@ class BridgeService : Service() {
     fun showDriverMap() {
         if (driverDecoder == null) return say("The driver map shows once Android Auto is connected (Settings, Driver map on)")
         val d = DriverMap.find(this) ?: return say("No driver display found")
+        // Already up: bring that screen forward; a new one would blank the video until the next key frame (seconds).
+        if (DriverMap.showing) { Log.i(TAG, "driver map: tap on the range, already up: brought forward"); return DriverMap.open(this, d, front = true) }
         Log.i(TAG, "driver map: brought back by a tap on the range")
         DriverMap.close(); DriverMap.open(this, d)
     }
@@ -780,9 +786,13 @@ class BridgeService : Service() {
                     VehiclePropertyIds.EV_BATTERY_LEVEL -> (x as? Float).also { wh ->
                         Trip.update { Trip.battery(it, truck.batteryWh, wh, truck.charging) }
                         if (wh != null) lastPowerNs = v.timestamp  // the estimate restarts from this reading
-                    }.let { truck.copy(batteryWh = it) }
+                        if (rangeReadWh == null) rangeReadWh = wh
+                    }.let { truck.copy(batteryWh = it, rangeM = Truck.scaledRange(rangeReadM, rangeReadWh, it)) }
                     VehiclePropertyIds.INFO_EV_BATTERY_CAPACITY -> truck.copy(capacityWh = x as? Float)
-                    VehiclePropertyIds.RANGE_REMAINING -> truck.copy(rangeM = x as? Float)
+                    VehiclePropertyIds.RANGE_REMAINING -> (x as? Float).let { m ->
+                        if (m != rangeReadM) { rangeReadM = m; rangeReadWh = truck.batteryWh }
+                        truck.copy(rangeM = Truck.scaledRange(m, rangeReadWh, truck.batteryWh))
+                    }
                     VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE -> {
                         // The power held since the last change (the truck only sends changes) adds to this trip's estimate.
                         if (lastPowerNs != 0L) Trip.update { Trip.power(it, truck.rateMw, (v.timestamp - lastPowerNs) / 1e9f, truck.charging) }
