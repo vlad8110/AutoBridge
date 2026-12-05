@@ -46,8 +46,12 @@ data class Truck(
          * The truck's range scaled by the battery used since it sent it. The Sierra sends RANGE_REMAINING rarely
          * (12/4: once at 5:04p, still 367 mi two hours and 19% later), so the bar showed about 100 mi too much.
          */
+        /** 1 kWh: below this the battery reading is too small to scale a range by. */
+        const val MIN_SCALE_WH = 1000f
         fun scaledRange(readM: Float?, readWh: Float?, nowWh: Float?): Float? =
-            if (readM == null || readWh == null || nowWh == null || readWh <= 0f) readM else readM * nowWh / readWh
+            // Only from sane readings: a NaN or near-empty battery reading would scale the range to nonsense.
+            if (readM == null || readWh == null || nowWh == null || !readM.isFinite() || !nowWh.isFinite() || nowWh < 0f ||
+                !readWh.isFinite() || readWh < MIN_SCALE_WH) readM else readM * nowWh / readWh
 
         /** Miles when the truck doesn't say: the countries that drive in miles. */
         fun localeMiles() = java.util.Locale.getDefault().country in setOf("US", "GB", "LR", "MM")

@@ -54,7 +54,7 @@ class BridgeService : Service() {
         @Volatile var latestTruck = Truck()
         private var lastSpeedNs = 0L
         // The truck's last range and the battery then; a re-read of the same stale value keeps the old battery.
-        // shortcut: not saved, so a range left over from before an app restart counts from the first battery reading.
+        // Saved (Settings.rangeRead), so after a crash or update the truck's old cached range isn't taken as fresh.
         private var rangeReadM: Float? = null
         private var rangeReadWh: Float? = null
         private var lastPowerNs = 0L
@@ -130,6 +130,7 @@ class BridgeService : Service() {
         instance = this
         Logs.startCapture(this)
         Trip.load(this)
+        if (rangeReadM == null) prefs.rangeRead?.let { (m, wh) -> rangeReadM = m; rangeReadWh = wh }
         EnergyReports.load(this)
         // GM's turn arrows stay off while the driver map has the driver display (0.8.35-dev had switched them back on).
         if (Settings(this).driverMap && packageManager.getComponentEnabledSetting(android.content.ComponentName(this, ClusterNavService::class.java)) !=
@@ -342,7 +343,7 @@ class BridgeService : Service() {
             so.soTimeout = 5000
             val nonce = Pairing.nonce()
             so.getOutputStream().apply { write(nonce); flush() }
-            // At most 1 KB (a real answer is under 250 bytes): a device on the hotspot that never stops sending can't fill memory.
+            // At most 1 KB (a real answer is under 1 KB: up to 11 signed lines): a device on the hotspot that never stops sending can't fill memory.
             val buf = ByteArray(1024); var n = 0; val input = so.getInputStream()
             val end = android.os.SystemClock.elapsedRealtime() + 5000  // and 5 s in all: a byte every 4.9 s can't hold the check
             while (n < buf.size) {
@@ -558,11 +559,16 @@ class BridgeService : Service() {
      * The driver map back in front on the driver display (a tap on the truck bar's range gauge): GM's page switches
      * put its own pages over it and never bring it back. Main thread.
      */
+    private var lastMapTap = 0L
     fun showDriverMap() {
         if (driverDecoder == null) return say("The driver map shows once Android Auto is connected (Settings, Driver map on)")
         val d = DriverMap.find(this) ?: return say("No driver display found")
         // Already up: bring that screen forward; a new one would blank the video until the next key frame (seconds).
         if (DriverMap.showing) { Log.i(TAG, "driver map: tap on the range, already up: brought forward"); return DriverMap.open(this, d, front = true) }
+        // A second tap before the first screen has started would open another one that's never closed.
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastMapTap < 1000) return
+        lastMapTap = now
         Log.i(TAG, "driver map: brought back by a tap on the range")
         DriverMap.close(); DriverMap.open(this, d)
     }
@@ -786,11 +792,14 @@ class BridgeService : Service() {
                     VehiclePropertyIds.EV_BATTERY_LEVEL -> (x as? Float).also { wh ->
                         Trip.update { Trip.battery(it, truck.batteryWh, wh, truck.charging) }
                         if (wh != null) lastPowerNs = v.timestamp  // the estimate restarts from this reading
-                        if (rangeReadWh == null) rangeReadWh = wh
+                        if (rangeReadWh == null && wh != null) { rangeReadWh = wh; rangeReadM?.let { prefs.rangeRead = it to wh } }
                     }.let { truck.copy(batteryWh = it, rangeM = Truck.scaledRange(rangeReadM, rangeReadWh, it)) }
                     VehiclePropertyIds.INFO_EV_BATTERY_CAPACITY -> truck.copy(capacityWh = x as? Float)
                     VehiclePropertyIds.RANGE_REMAINING -> (x as? Float).let { m ->
-                        if (m != rangeReadM) { rangeReadM = m; rangeReadWh = truck.batteryWh }
+                        if (m != rangeReadM) {
+                            rangeReadM = m; rangeReadWh = truck.batteryWh
+                            prefs.rangeRead = m?.let { r -> truck.batteryWh?.let { r to it } }
+                        }
                         truck.copy(rangeM = Truck.scaledRange(m, rangeReadWh, truck.batteryWh))
                     }
                     VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE -> {
@@ -911,6 +920,10 @@ class Settings(private val context: Context) {
     var aaHidden: Int get() = p.getInt("aaHidden", 0); set(v) { p.edit().putInt("aaHidden", v).commit() }
     /** The screen has laid out with the curved edge in use (0.8.25+), so the saved width includes it. */
     var edgeLaidOut: Boolean get() = p.getBoolean("edgeLaidOut", false); set(v) { if (v != edgeLaidOut) p.edit().putBoolean("edgeLaidOut", v).apply() }
+    /** The truck's last range (m) and the battery (Wh) when it came: see BridgeService's range scaling. */
+    var rangeRead: Pair<Float, Float>?
+        get() = p.getFloat("rangeReadM", Float.NaN).let { m -> p.getFloat("rangeReadWh", Float.NaN).let { wh -> if (m.isFinite() && wh.isFinite()) m to wh else null } }
+        set(v) { p.edit().putFloat("rangeReadM", v?.first ?: Float.NaN).putFloat("rangeReadWh", v?.second ?: Float.NaN).apply() }
     /** An end-of-drive log didn't reach the phone; it goes at the next connection. */
     var logOwed: Boolean get() = p.getBoolean("logOwed", false); set(v) { p.edit().putBoolean("logOwed", v).commit() }  // commit: the truck may power off next
     /** H.265 failed to start in this app version; each update tries it again. */

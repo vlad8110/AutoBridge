@@ -21,6 +21,9 @@ class TruckTest {
         assertEquals(592_000f, Truck.scaledRange(592_000f, 158_030f, 158_030f)!!, 0f)
         assertEquals(592_000f, Truck.scaledRange(592_000f, null, 113_000f)!!, 0f)
         assertNull(Truck.scaledRange(null, 158_030f, 113_000f))
+        // Bad readings never scale: a NaN or near-empty battery keeps the truck's own range.
+        assertEquals(592_000f, Truck.scaledRange(592_000f, 158_030f, Float.NaN)!!, 0f)
+        assertEquals(592_000f, Truck.scaledRange(592_000f, 500f, 113_000f)!!, 0f)
     }
 
     @Test fun gears() {

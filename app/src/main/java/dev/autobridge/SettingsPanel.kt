@@ -196,7 +196,7 @@ class SettingsPanel(
             orientation = LinearLayout.VERTICAL
             addView(LinearLayout(context).apply {
                 gravity = Gravity.BOTTOM
-                addView(Gm.text(context, k, 37f, Gm.DIM).apply { text = title })
+                addView(Gm.text(context, k, 40f, Gm.DIM).apply { text = title })  // never smaller than its note
                 note?.let { addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(30) }) }
             })
             addView(body, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(6) })
@@ -356,6 +356,7 @@ class SettingsPanel(
 
     fun close(): Boolean = eqPanel.close() || (visibility == VISIBLE).also {
         visibility = GONE
+        pairing.removeCallbacks(hideCode); hideCode.run()  // a shown code doesn't stay up behind a closed page
         onClosed()
         if (shapeChanged && shape() != shapeAtOpen) onShapeChanged()
         shapeChanged = false
@@ -436,7 +437,7 @@ class SettingsPanel(
         forgetDialog = TruckDialog.show(context, "Make a new pairing code?",
             "Any phone that knows the old code stops connecting. Then type the new code into AutoBridge Phone, under Pairing code.",
             ok = "New code", width = 1200) {
-            s.newPairCode(); pairing.text = masked(s.pairCode); toast("New pairing code made. Tap it in Park to see it"); true
+            s.newPairCode(); pairing.removeCallbacks(hideCode); hideCode.run(); toast("New pairing code made. Tap it in Park to see it"); true
         }
     }
 

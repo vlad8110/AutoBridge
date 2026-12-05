@@ -42,6 +42,7 @@ class EnergyHistory(initial: List<EnergySession> = emptyList()) {
     fun record(t: Truck, wallTime: Long) {
         if (wallTime <= 0) return
         val earliest = if (previousAt != 0L) previousAt else sessions.maxOfOrNull { it.end } ?: wallTime
+        if (clockShift != 0L && wallTime >= earliest) clockShift = 0L  // the clock synced forward: no correction needed now
         val adjusted = wallTime + clockShift < earliest
         if (adjusted) { clockShift += earliest - (wallTime + clockShift); pinnedAt = earliest }
         val now = wallTime + clockShift
@@ -53,13 +54,17 @@ class EnergyHistory(initial: List<EnergySession> = emptyList()) {
         else if (flowAt == 0L || t.rateMw?.takeIf { it.isFinite() }?.let { abs(it) >= FLOW_MW } != false || now - previousAt > MAX_GAP_MS) flowAt = now
         // A plugged-in pause stays part of the charge for up to 10 minutes without current; a full truck left plugged in overnight ends it.
         val idle = current?.kind == EnergyKind.CHARGE && now - flowAt > IDLE_MS
-        val connectedPause = !idle && current?.kind == EnergyKind.CHARGE && t.gear == 4 && t.portConnected == true && t.chargeState == null && t.rateMw?.isFinite() == true
+        val connectedPause = !idle && current?.kind == EnergyKind.CHARGE && t.gear == 4 && t.portConnected == true && (t.chargeState == null || t.chargeState == NOT_CHARGING) && t.rateMw?.isFinite() == true
         val mode = when { t.charging || connectedPause -> EnergyKind.CHARGE; t.gear != null && Truck.gearName(t.gear) != null && t.gear != 4 -> EnergyKind.DRIVE; else -> null }
         val dt = now - previousAt
         if (current != null) {
             var s = current
             val prev = previous
             val known = prev != null && dt in 0..MAX_GAP_MS
+            val unknown = mode == null && !idle && (t.gear != 4 || (s.kind == EnergyKind.CHARGE && t.chargeState == null && t.portConnected != false))
+            val ending = mode != s.kind && !unknown
+            // Woke up to find it over (charged while asleep): it ended at its last reading, not now.
+            val endedAsleep = ending && !known
             if (known) {
                 val kw = prev!!.rateMw?.takeIf { it.isFinite() }?.div(1_000_000f)
                 val speed = prev.speedMs?.takeIf { it.isFinite() }?.let(::abs)
@@ -73,12 +78,10 @@ class EnergyHistory(initial: List<EnergySession> = emptyList()) {
                     meters = s.meters + if (s.startOdo == null && speed != null) speed * dt / 1000.0 else 0.0,
                     incomplete = s.incomplete || (dt > 0 && (kw == null || (s.kind == EnergyKind.DRIVE && speed == null))),
                 )
-            } else if (now > s.end) s = append(s.copy(incomplete = true), EnergyPoint((s.end - s.start + 1).coerceAtLeast(0), null, null, null, true), true)
-            val unknown = mode == null && !idle && (t.gear != 4 || (s.kind == EnergyKind.CHARGE && t.chargeState == null && t.portConnected != false))
-            val ending = mode != s.kind && !unknown
+            } else if (now > s.end && !endedAsleep) s = append(s.copy(incomplete = true), EnergyPoint((s.end - s.start + 1).coerceAtLeast(0), null, null, null, true), true)
             // The final power/speed event belongs to the new mode, not the old session.
-            if (!unknown) s = sample(s, if (ending && mode != null) previous ?: t else t, now)
-            s = s.copy(end = now, active = !ending)
+            if (!unknown && !endedAsleep) s = sample(s, if (ending && mode != null) previous ?: t else t, now)
+            s = s.copy(end = if (endedAsleep) s.end else now, active = !ending)
             replace(s)
             if (unknown) { previous = null; previousAt = now; return }
         }
@@ -134,6 +137,8 @@ class EnergyHistory(initial: List<EnergySession> = emptyList()) {
         const val NEW_DRIVE_MS = 5 * 60_000L
         const val MAX_POINTS = 1200
         const val IDLE_MS = 600_000L
+        /** EV_CHARGE_STATE "not charging": a paused charge (scheduled, off-peak) with the cable still in. */
+        const val NOT_CHARGING = 3
         const val FLOW_MW = 500_000f // 0.5 kW: below this nothing is really charging
         fun trim(all: List<EnergySession>) = (all.filter { it.kind == EnergyKind.DRIVE }.takeLast(30) + all.filter { it.kind == EnergyKind.CHARGE }.takeLast(3)).sortedBy { it.end }
 

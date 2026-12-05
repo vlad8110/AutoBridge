@@ -214,8 +214,11 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
             } ?: "No drive history yet. Tap to open reports."
             else -> "Power ${b.power} kilowatts, ${b.caption}. Display only"
         }
-        tiles.forEach { it.invalidate() }
+        // Called on every truck event and each second: redraw only when something shown changed (animations drive themselves).
+        val shown = listOf(t, b, weather, eqOn, efficiency, distance, reports.lastOrNull())
+        if (shown != lastShown) { lastShown = shown; tiles.forEach { it.invalidate() } }
     }
+    private var lastShown: List<Any?>? = null
 
     private fun temperature() = truck.outsideC?.toDouble()?.takeIf { it.isFinite() } ?: weather?.temp?.takeIf { it.isFinite() }
     private fun fahrenheit() = truck.fahrenheit ?: (java.util.Locale.getDefault().country == "US")
