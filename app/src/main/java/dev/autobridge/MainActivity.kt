@@ -47,7 +47,16 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
      *  settings page covers that log (it was never seen). */
     private fun show(text: String) {
         panel.note(text)
-        if (::settingsPanel.isInitialized && settingsPanel.visibility == View.VISIBLE) android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show()
+        if (::settingsPanel.isInitialized && settingsPanel.visibility == View.VISIBLE) notice(text)
+    }
+
+    private var notice: android.app.Dialog? = null
+    /** A pop-up with OK, since toasts went unseen in the truck; a newer one replaces it. Driving: only a toast, never a box. */
+    private fun notice(text: String) {
+        notice?.dismiss(); notice = null
+        if (isFinishing || isDestroyed) return  // a late Wi-Fi Test result after the screen was rebuilt: no window to show it in
+        if (BridgeService.instance?.moving != false) return android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show()
+        notice = TruckDialog.show(this, "AutoBridge", text, ok = "OK", cancel = null) { notice = null; true }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -107,15 +116,14 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             // How a log went is said once it's sent, after Send log returned: popped up over Settings, which covers these lines
             // (not show(): the line is already in the start screen's log).
             it.substringAfterLast('\n').let { l ->
-                if (settingsPanel.visibility == View.VISIBLE && (l.startsWith("Log saved") || l.startsWith("Couldn't send the log")))
-                    android.widget.Toast.makeText(this, l, android.widget.Toast.LENGTH_LONG).show()
+                if (settingsPanel.visibility == View.VISIBLE && (l.startsWith("Log saved") || l.startsWith("Couldn't send the log"))) notice(l)
             }
         }
         BridgeService.onTruck = { truckBar.show(it); settingsPanel.showTruck(it); weatherCard.truck(it) }
         BridgeService.capture = ::screenshot
-        BridgeService.onMoving = { moving -> if (moving) { wifiDialog?.dismiss(); WhatsNew.hide(); Guide.hide() } else whatsNew(); settingsPanel.movingChanged(); dot.moving() }
+        BridgeService.onMoving = ::movingChanged
         truckBar.show(BridgeService.latestTruck)
-        dot.moving()
+        shownMoving = null; movingCheck.run()  // a change while paused had no callback
         BridgeService.instance?.fullForeground()
         ClusterNav.resumed(this)
         BridgeService.onVideoActive = { active ->
@@ -150,12 +158,26 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         BridgeService.onTruck = null
         BridgeService.capture = null
         BridgeService.onMoving = null
+        root.removeCallbacks(movingCheck)
         ClusterNav.paused(this)
         BridgeService.onVideoActive = null
         super.onPause()
     }
 
     private var resumed = false
+
+    private var shownMoving: Boolean? = null
+    /** Park or driving: what the screen shows for each. Checked every second too, since a missed change once left the
+     *  gear and the EQ's buttons in their driving look in Park. */
+    private fun movingChanged(moving: Boolean) {
+        if (moving == shownMoving) return
+        shownMoving = moving
+        if (moving) { wifiDialog?.dismiss(); notice?.dismiss(); notice = null; WhatsNew.hide(); Guide.hide() } else whatsNew()
+        settingsPanel.movingChanged(); dot.moving()
+    }
+    private val movingCheck = object : Runnable {
+        override fun run() { movingChanged(BridgeService.instance?.moving != false); root.postDelayed(this, 1000) }
+    }
 
     /** What's new, 5 s later (past Android Auto's connect, when the driver reaches for it), never over Settings or Weather. */
     private fun whatsNew() { root.removeCallbacks(showWhatsNew); root.postDelayed(showWhatsNew, 5000) }
@@ -227,7 +249,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }, 300)
     }
 
-    override fun onDestroy() { wifiDialog?.dismiss(); super.onDestroy() }  // no leaked window when the app closes
+    override fun onDestroy() { wifiDialog?.dismiss(); notice?.dismiss(); super.onDestroy() }  // no leaked window when the app closes
 
     @Deprecated("Back gesture; this app has no AndroidX")
     override fun onBackPressed() { if (!weatherCard.close() && !settingsPanel.close()) super.onBackPressed() }

@@ -57,6 +57,7 @@ class BridgeService : Service() {
         // shortcut: not saved, so a range left over from before an app restart counts from the first battery reading.
         private var rangeReadM: Float? = null
         private var rangeReadWh: Float? = null
+        private var lastPowerNs = 0L
         /** Name of the phone that last connected over Bluetooth (settings page). */
         @Volatile var phoneName: String? = null
         const val EXTRA_BOOT = "boot"
@@ -773,6 +774,7 @@ class BridgeService : Service() {
                     // This trip's energy: what left the battery, by the truck's own kWh reading (matches GM's Current Trip).
                     VehiclePropertyIds.EV_BATTERY_LEVEL -> (x as? Float).also { wh ->
                         Trip.update { Trip.battery(it, truck.batteryWh, wh, truck.charging) }
+                        if (wh != null) lastPowerNs = v.timestamp  // the estimate restarts from this reading
                         if (rangeReadWh == null) rangeReadWh = wh
                     }.let { truck.copy(batteryWh = it, rangeM = Truck.scaledRange(rangeReadM, rangeReadWh, it)) }
                     VehiclePropertyIds.INFO_EV_BATTERY_CAPACITY -> truck.copy(capacityWh = x as? Float)
@@ -780,7 +782,12 @@ class BridgeService : Service() {
                         if (m != rangeReadM) { rangeReadM = m; rangeReadWh = truck.batteryWh }
                         truck.copy(rangeM = Truck.scaledRange(m, rangeReadWh, truck.batteryWh))
                     }
-                    VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE -> truck.copy(rateMw = x as? Float)
+                    VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE -> {
+                        // The power held since the last change (the truck only sends changes) adds to this trip's estimate.
+                        if (lastPowerNs != 0L) Trip.update { Trip.power(it, truck.rateMw, (v.timestamp - lastPowerNs) / 1e9f, truck.charging) }
+                        lastPowerNs = v.timestamp
+                        truck.copy(rateMw = x as? Float)
+                    }
                     VehiclePropertyIds.EV_CHARGE_STATE -> truck.copy(chargeState = x as? Int)
                     VehiclePropertyIds.EV_CHARGE_TIME_REMAINING -> truck.copy(chargeSec = x as? Int)
                     VehiclePropertyIds.EV_CHARGE_PERCENT_LIMIT -> truck.copy(chargeLimit = x as? Float)

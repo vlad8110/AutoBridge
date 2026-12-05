@@ -295,12 +295,20 @@ class MainActivity : Activity() {
         dialog.setContentView(panel(
             text(24f).apply { text = "Pairing code" },
             text(14f, MUTED).apply { text = "On the truck: AutoBridge Settings, Pairing code. Capitals or not, dashes or not." +
-                if (saved == 0) "" else "\nSaved here: $saved truck${if (saved == 1) "" else "s"}. Another truck? Add its code: the last 4 stay."; setPadding(0, dp(8), 0, dp(14)) },
+                if (saved == 0) "" else "\nSaved here: $saved truck${if (saved == 1) "" else "s"}. Another truck? Add its code."; setPadding(0, dp(8), 0, dp(14)) },
             field, error,
             LinearLayout(this).apply {
                 setPadding(0, dp(18), 0, 0)
                 addView(button("Cancel") { dialog.dismiss() })
-                if (saved > 0) addView(button("Forget all") { WifiDetails.forgetPairCodes(this@MainActivity); dialog.dismiss(); render() })
+                if (saved > 0) addView(button("Forget all") {
+                    // One mis-tap would stop every truck connecting until each code is retyped.
+                    android.app.AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Forget all pairing codes?")
+                        .setMessage("Every truck will need its code typed here again before it connects.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Forget all") { _, _ -> WifiDetails.forgetPairCodes(this@MainActivity); dialog.dismiss(); render() }
+                        .show()
+                })
                 addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
                 addView(button("Add", bold = true) {
                     val code = Pairing.normalize(field.text.toString())
