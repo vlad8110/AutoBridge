@@ -36,10 +36,14 @@ data class WifiDetails(val ssid: String, val bssid: String, val frequencyMhz: In
         fun pairCodes(context: android.content.Context): List<String> = savedCodes(pairing(context).all)
         /** Updating must keep every existing pairing, including older installs with more than four codes. */
         internal fun savedCodes(stored: Map<String, *>): List<String> =
-            (stored["codes"] as? String)?.split("\n")?.filter { it.isNotEmpty() } ?: stored.values.filterIsInstance<String>().distinct()
-        /** The connected truck has proved its code. Only its proof is needed; before that, keep the reply bounded. */
+            (stored["codes"] as? String)?.split("\n")?.filter { it.isNotEmpty() } ?: stored.values.filterIsInstance<String>().filter { it.isNotEmpty() }.distinct()
+        /**
+         * Codes that sign a Wi-Fi answer: the code the connected truck proved first (if still saved), then the newest.
+         * Never that one alone: right after New code the truck checks the new code while the session still holds the old one.
+         * Newest first, so if the truck's 1 KB read ever cuts the answer short, it is an old truck's line that's lost.
+         */
         internal fun setupCodes(codes: List<String>, authenticatedCode: String?): List<String> =
-            authenticatedCode?.takeIf { it in codes }?.let { listOf(it) } ?: codes.takeLast(MAX_CODES)
+            (listOfNotNull(authenticatedCode?.takeIf { it in codes }) + codes.asReversed()).distinct().take(MAX_CODES)
         fun addPairCode(context: android.content.Context, code: String) {
             val codes = withCode(pairCodes(context), code)
             pairing(context).edit().clear().putString("codes", codes.joinToString("\n")).apply()
@@ -47,8 +51,8 @@ data class WifiDetails(val ssid: String, val bssid: String, val frequencyMhz: In
         fun forgetPairCodes(context: android.content.Context) = pairing(context).edit().clear().apply()
         /** [code] moved to the newest end; every other truck's code stays. [setupCodes] keeps the Wi-Fi answer small. */
         fun withCode(codes: List<String>, code: String) = codes - code + code
-        /** Codes that sign a Wi-Fi answer before the truck has proved one: each is a line of the truck's 1 KB read. */
-        const val MAX_CODES = 12  // shortcut: a 13th truck not used lately misses its pre-connect Test; past 12, the truck must send which code it wants
+        /** Most codes that sign one Wi-Fi answer: each is a 69-byte line of the truck's 1 KB read (11 leave room for a 64-hex network name). */
+        const val MAX_CODES = 11  // shortcut: a 12th truck not used lately misses its pre-connect Test; past 11, the truck must send which code it wants
         private fun pairing(context: android.content.Context) = context.getSharedPreferences("pairing", android.content.Context.MODE_PRIVATE)
         fun setPassword(context: android.content.Context, ssid: String, password: String) =
             context.getSharedPreferences("hotspots", android.content.Context.MODE_PRIVATE).edit().putString(ssid, password).apply()

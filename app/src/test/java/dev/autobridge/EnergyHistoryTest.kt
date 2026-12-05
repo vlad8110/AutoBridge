@@ -185,4 +185,33 @@ class EnergyHistoryTest {
         assertFalse(s.active)
         assertTrue("charge ran ${(s.end - s.start) / 60_000} min", s.end - s.start <= EnergyHistory.IDLE_MS + 3000)
     }
+
+    @Test fun aChargeThatFinishedWhileAsleepEndsAtItsLastReading() {
+        val h = EnergyHistory()
+        h.record(charge, start); h.record(charge, start + 60_000)
+        h.record(parked.copy(chargeState = 2, portConnected = true), start + 3 * 86_400_000L)  // woke up days later: full
+        val c = h.sessions.single()
+        assertFalse(c.active); assertEquals(start + 60_000, c.end)
+    }
+
+    @Test fun aNotChargingPauseWithTheCableInStaysOneCharge() {
+        val h = EnergyHistory()
+        h.record(charge, start); h.record(charge, start + 60_000)
+        val paused = charge.copy(chargeState = EnergyHistory.NOT_CHARGING, rateMw = 0f)
+        h.record(paused, start + 120_000); h.record(paused, start + 240_000)
+        h.record(charge, start + 300_000)
+        assertEquals(1, h.sessions.count { it.kind == EnergyKind.CHARGE })
+        assertTrue(h.sessions.single().active)
+    }
+
+    @Test fun theClockCorrectionStopsOnceTheClockIsRightAgain() {
+        val h = EnergyHistory()
+        h.record(drive, start); h.record(parked, start + 60_000)
+        h.record(parked, start - 3_600_000)  // booted with the clock an hour behind
+        h.record(parked, start + 7_200_000)  // synced
+        h.record(drive, start + 7_200_000 + EnergyHistory.NEW_DRIVE_MS + 1)
+        val newest = h.sessions.last()
+        assertEquals(start + 7_200_000 + EnergyHistory.NEW_DRIVE_MS + 1, newest.start)
+        assertFalse(newest.incomplete)
+    }
 }

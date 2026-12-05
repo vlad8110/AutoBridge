@@ -47,7 +47,8 @@ class SavedPairingCodesTest {
             for (code in codes) {
                 val nonce = Pairing.nonce()
                 val signingCodes = WifiDetails.setupCodes(loaded, code)
-                assertEquals(listOf(code), signingCodes)
+                assertEquals(code, signingCodes.first())  // the proved truck's line first
+                assertTrue(signingCodes.size <= WifiDetails.MAX_CODES)
                 val bytes = Pairing.signSetup(signingCodes, nonce, message).toByteArray(Charsets.UTF_8)
                 assertTrue("Signed reply is ${bytes.size} bytes", bytes.size <= 1024)
                 assertEquals(message to true, Pairing.checkSetup(code, nonce, bytes.toString(Charsets.UTF_8)))
@@ -58,7 +59,7 @@ class SavedPairingCodesTest {
     @Test fun setupBeforeAuthenticationIsBoundedWithoutDiscardingPairings() {
         val codes = List(14) { Pairing.newCode() }
         val selected = WifiDetails.setupCodes(codes, null)
-        assertEquals(codes.takeLast(WifiDetails.MAX_CODES), selected)
+        assertEquals(codes.asReversed().take(WifiDetails.MAX_CODES), selected)  // newest first
         val message = WifiDetails("N".repeat(32), "02:1a:2b:3c:4d:5e", 5805).setupMessage("p".repeat(63)) +
             "PHONE-VERSION 0.8.31 2026-12-04\n"
         val nonce = Pairing.nonce()
@@ -96,7 +97,7 @@ class SavedPairingCodesTest {
                     val authenticatedCode = result.get(3, TimeUnit.SECONDS)
                     assertEquals(code, authenticatedCode)
                     // Feed the code proved on the socket into reply selection, as the relay does.
-                    assertEquals(listOf(code), WifiDetails.setupCodes(loaded, authenticatedCode))
+                    assertEquals(code, WifiDetails.setupCodes(loaded, authenticatedCode).first())  // its line first
                 }
             }
         } finally {
