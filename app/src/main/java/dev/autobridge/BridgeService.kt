@@ -71,6 +71,13 @@ class BridgeService : Service() {
     }
 
     private val main = Handler(Looper.getMainLooper())
+    private val energyTick = object : Runnable {
+        override fun run() {
+            EnergyReports.record(truck)
+            onTruck?.invoke(truck)
+            main.postDelayed(this, 1000)
+        }
+    }
     private val prefs by lazy { Settings(this) }
     private lateinit var audio: AudioOut
     /** Held while the mic thread calls into the session and while the session is freed, so a stuck mic can't use a freed one. */
@@ -119,6 +126,7 @@ class BridgeService : Service() {
         instance = this
         Logs.startCapture(this)
         Trip.load(this)
+        EnergyReports.load(this)
         // GM's turn arrows stay off while the driver map has the driver display (0.8.35-dev had switched them back on).
         if (Settings(this).driverMap && packageManager.getComponentEnabledSetting(android.content.ComponentName(this, ClusterNavService::class.java)) !=
             android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED) DriverMap.setTurnArrows(this, false)
@@ -131,6 +139,7 @@ class BridgeService : Service() {
         // At boot only connectedDevice is allowed; the screen upgrades to media + mic when it opens.
         startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         watchDrivingState()
+        main.post(energyTick)
         thread(name = "ab-bluetooth") { bluetoothLoop() }
         thread(name = "ab-logline", isDaemon = true) { logRequestLoop() }
         thread(name = "ab-setup", isDaemon = true) { setupLoop() }
@@ -197,6 +206,8 @@ class BridgeService : Service() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(energyTick)
+        EnergyReports.save()
         ScreenCapture.stop()
         running = false
         stopGps()
@@ -785,6 +796,8 @@ class BridgeService : Service() {
                     VehiclePropertyIds.EV_CHARGE_PORT_OPEN -> truck.copy(portOpen = x as? Boolean)
                     VehiclePropertyIds.EV_CHARGE_PORT_CONNECTED -> truck.copy(portConnected = x as? Boolean)
                     VehiclePropertyIds.EV_REGENERATIVE_BRAKING_STATE -> truck.copy(regen = x as? Int)
+                    VehiclePropertyIds.ENV_OUTSIDE_TEMPERATURE -> truck.copy(outsideC = (x as? Float)?.takeIf { it.isFinite() })
+                    VehiclePropertyIds.HVAC_TEMPERATURE_DISPLAY_UNITS -> truck.copy(fahrenheit = (x as? Int)?.let { it == android.car.VehicleUnit.FAHRENHEIT })
                     VehiclePropertyIds.PERF_ODOMETER -> (x as? Float).let { km ->
                         if (km != null && Trip.now.startKm == null) Trip.update(save = true) { it.copy(startKm = km) }
                         truck.copy(odometerKm = km)
@@ -793,6 +806,7 @@ class BridgeService : Service() {
                 }
                 if (v.propertyId in AA_PROPS) pushSensors()
                 latestTruck = truck
+                EnergyReports.record(truck)
                 val t = truck
                 main.post { onTruck?.invoke(t) }
             }
@@ -800,10 +814,16 @@ class BridgeService : Service() {
         }
         // The truck's own distance unit; read once, it only changes in the truck's settings.
         runCatching { truck = truck.copy(miles = props.getProperty<Int>(VehiclePropertyIds.DISTANCE_DISPLAY_UNITS, 0).value == 0x24) }
+        runCatching {
+            val units = props.getProperty<Int>(VehiclePropertyIds.HVAC_TEMPERATURE_DISPLAY_UNITS, 0)
+            if (units.status == CarPropertyValue.STATUS_AVAILABLE) units.value?.let {
+                truck = truck.copy(fahrenheit = it == android.car.VehicleUnit.FAHRENHEIT)
+            }
+        }
         for (id in AA_PROPS + listOf(VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE, VehiclePropertyIds.EV_CHARGE_STATE,
             VehiclePropertyIds.EV_CHARGE_TIME_REMAINING, VehiclePropertyIds.EV_CHARGE_PERCENT_LIMIT, VehiclePropertyIds.EV_CHARGE_CURRENT_DRAW_LIMIT,
             VehiclePropertyIds.EV_CHARGE_PORT_OPEN, VehiclePropertyIds.EV_CHARGE_PORT_CONNECTED, VehiclePropertyIds.EV_REGENERATIVE_BRAKING_STATE,
-            VehiclePropertyIds.PERF_ODOMETER)) {
+            VehiclePropertyIds.PERF_ODOMETER, VehiclePropertyIds.ENV_OUTSIDE_TEMPERATURE, VehiclePropertyIds.HVAC_TEMPERATURE_DISPLAY_UNITS)) {
             val rate = if (id == VehiclePropertyIds.PERF_VEHICLE_SPEED || id == VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE ||
                            id == VehiclePropertyIds.PERF_ODOMETER) 1f
                        else CarPropertyManager.SENSOR_RATE_ONCHANGE

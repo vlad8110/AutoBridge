@@ -34,6 +34,8 @@ object Trip {
     fun battery(s: State, before: Float?, after: Float?, charging: Boolean): State = when {
         after == null -> s
         before == null || charging -> s.copy(pendingWh = 0f)
+        // Regen needs motion: a rise in Park is the charger's late last reading (12/4 log: +150 Wh read 30 s after it stopped).
+        after > before && s.parkedAt != 0L -> s.copy(pendingWh = 0f)
         else -> s.copy(wh = s.wh + before - after, pendingWh = 0f)
     }
 

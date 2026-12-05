@@ -15,7 +15,8 @@ object Guide {
         "3. In AutoBridge Phone, save the hotspot password and type the pairing code from the truck's AutoBridge Settings.\n" +
         "4. From then on Android Auto starts by itself when you get in. If it doesn't, the start screen says why and offers Retry."
     private const val FEATURES = "Android Auto: full screen, wireless, through your phone's hotspot.\n" +
-        "Truck bar: gear, range, speed and charging along the edge; hold P for the weather.\n" +
+        "Truck bar: large speed, trip, range, battery and charging readings. Tap range for the driver map, temperature for Weather or EQ for the equalizer.\n" +
+        "Energy reports: while parked, tap the center bar. Drives shows your last 3 drives (tap one to see its power, regen and speed in one graph); Charging shows the latest charge against the one before. Drag along the graph for the numbers; pinch to zoom in, and drag the strip below to move along. Keeps 30 drives and 3 charges. Recording may pause when the truck sleeps; gaps stay visible.\n" +
         "Equalizer: the gear while driving opens its presets; the full EQ and Settings open only in Park.\n" +
         "Settings: screen size, status bar, truck bar, Driver map, voice assistant, hotspot, and Send log to the phone.\n" +
         "What's new: after each update, once, while parked."

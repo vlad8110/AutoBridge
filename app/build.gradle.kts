@@ -17,6 +17,7 @@ android {
         applicationId = "dev.autobridge.car"
         minSdk = 29
         targetSdk = 35
+        testInstrumentationRunner = "dev.autobridge.TruckBarChecks"
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("versionName") as String?) ?: "0.1.0"
         // The day it was built, shown beside the version in Settings (the release date).
