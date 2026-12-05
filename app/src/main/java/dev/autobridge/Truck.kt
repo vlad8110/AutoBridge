@@ -21,6 +21,8 @@ data class Truck(
     val regen: Int? = null,              // 1 off, 2 partial, 3 full (one-pedal)
     val miles: Boolean? = null,          // the truck's own display units
     val odometerKm: Float? = null,       // for the trip on the driver display's card
+    val outsideC: Float? = null,        // the truck's exterior temperature, always Celsius in the vehicle API
+    val fahrenheit: Boolean? = null,    // independent of the truck's distance unit
 ) {
     /** Charging when the truck says so, or when plugged in with power flowing into the battery. */
     val charging get() = chargeState == 1 || (portConnected == true && (rateMw ?: 0f) < 0f)

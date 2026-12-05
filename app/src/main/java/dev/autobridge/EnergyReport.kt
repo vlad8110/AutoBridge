@@ -1,0 +1,771 @@
+package dev.autobridge
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.graphics.drawable.Drawable
+import android.graphics.ColorFilter
+import android.graphics.PixelFormat
+import android.os.Bundle
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.HorizontalScrollView
+import android.text.TextUtils
+import android.util.TypedValue
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/** A parked-only report. The source is a snapshot: charts never mutate saved telemetry. */
+class EnergyReport(context: Context, private val source: () -> List<EnergySession> = EnergyReports::sessions) : FrameLayout(context) {
+    private val scale = resources.displayMetrics.let { minOf(it.widthPixels / 1920f, it.heightPixels / 1200f).coerceIn(0.5f, 1.5f) }
+    private fun px(n: Number) = (n.toFloat() * scale).roundToInt()
+    private val page = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(px(32), px(22), px(32), px(24)) }
+    private val title = label(46f).apply { typeface = Fonts.of(context, Fonts.MEDIUM) }
+    private val summary = label(32f)
+    private val inspection = label(18f)
+    private val lead = label(21f)
+    private val note = label(21f).apply { gravity = Gravity.END }
+    private val metrics = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+    private val metricsScroll = HorizontalScrollView(context).apply { isFillViewport = true; contentDescription = "Charging summary; scroll horizontally for more values"; addView(metrics) }
+    private val metricValues = mutableListOf<TextView>()
+    private val metricLabels = mutableListOf<TextView>()
+    private val sessionHeading = label(28f)
+    private val sessionTime = label(21f)
+    private val comparison = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val tableScroll = HorizontalScrollView(context).apply { isFillViewport = true; isHorizontalScrollBarEnabled = false; addView(comparison) }
+    private val chartControls = LinearLayout(context).apply { background = TruckBar.chamfer(BLACK, OUTLINE_DULL, px(10).toFloat()) }
+    private val driveTab = button("Drives") { selectKind(EnergyKind.DRIVE) }
+    private val chargeTab = button("Charging") { selectKind(EnergyKind.CHARGE) }
+    private val timeTab = button("Time") { soc = false; resetZoom(); updateCharts() }
+    private val socTab = button("Battery %") { soc = true; resetZoom(); updateCharts() }
+    private val power = Graph()
+    private val strip = Strip()
+    private val resetZoom = button("Reset zoom") { resetZoom(); zoomChanged() }.apply { visibility = GONE }
+    /** The zoom window, shared by the graph and the strip: fractions of the whole time (or of 0–100 % battery). */
+    private var winA = 0f
+    private var winB = 1f
+    private val zoomed get() = winB - winA < .999f
+    private fun resetZoom() { winA = 0f; winB = 1f }
+    private var kind = EnergyKind.DRIVE
+    private var soc = false
+    private var compare = false
+    private var selectedId: Long? = null
+    private var data = emptyList<EnergySession>()
+    private var chosen: EnergySession? = null
+    private var cursor: Long? = null
+
+    init {
+        visibility = GONE; background = TruckBar.chamfer(BLACK, OUTLINE_DULL, px(20).toFloat()); isClickable = true
+        addView(ScrollView(context).apply { isFillViewport = true; addView(page) }, LayoutParams(-1, -1))
+        page.addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(button("Close") { close() }.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 30f * scale) }, LinearLayout.LayoutParams(px(145), px(62)))
+        })
+        page.addView(LinearLayout(context).apply {
+            addView(driveTab.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 28f * scale) }, LinearLayout.LayoutParams(px(170), px(50)))
+            addView(chargeTab.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 28f * scale) }, LinearLayout.LayoutParams(px(170), px(50)).apply { marginStart = px(12) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(4) })
+        page.addView(tableScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(14) })
+        page.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(22); bottomMargin = px(8) })
+        page.addView(metricsScroll, LinearLayout.LayoutParams(-1, px(94)).apply { topMargin = px(18); bottomMargin = px(18) })
+        // Battery % | Time sits in the graph's title row, like a segmented switch.
+        chartControls.addView(socTab, LinearLayout.LayoutParams(px(170), px(44)))
+        chartControls.addView(timeTab, LinearLayout.LayoutParams(px(140), px(44)))
+        page.addView(FrameLayout(context).apply {
+            addView(power, LayoutParams(-1, -1))
+            addView(chartControls, LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { marginEnd = px(24) })
+        }, LinearLayout.LayoutParams(-1, px(240)))
+        page.addView(strip, LinearLayout.LayoutParams(-1, px(STRIP_H)).apply { topMargin = px(12) })
+        inspection.visibility = GONE // read by TalkBack through the graphs' descriptions
+        page.addView(inspection)
+        page.addView(View(context).apply { setBackgroundColor(OUTLINE_DULL) }, LinearLayout.LayoutParams(-1, px(1).coerceAtLeast(1)).apply { topMargin = px(14) })
+        page.addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(lead, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(note, LinearLayout.LayoutParams(0, -2, 1.3f).apply { marginStart = px(20) })
+            addView(resetZoom.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 26f * scale) }, LinearLayout.LayoutParams(px(190), px(56)).apply { marginStart = px(20) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(14) })
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        comparison.minimumWidth = if (width < px(1200)) px(1350) else 0
+        metrics.minimumWidth = if (width < px(1200)) px(1500) else 0
+        val available = max(px(360), MeasureSpec.getSize(heightMeasureSpec) - px(if (kind == EnergyKind.CHARGE) 400 else 500))
+        // Tall enough for the number box; on a short screen the page scrolls instead.
+        ((power.parent as View).layoutParams as LinearLayout.LayoutParams).height = max(px(520), available - px(STRIP_H + 12))
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    private fun label(size: Float, color: Int = WHITE) = TextView(context).apply {
+        typeface = Fonts.of(context); setTextColor(color); setTextSize(TypedValue.COMPLEX_UNIT_PX, size * scale)
+        includeFontPadding = false; fontFeatureSettings = "tnum"
+    }
+    private fun button(title: String, click: () -> Unit) = label(24f).apply {
+        text = title; gravity = Gravity.CENTER; setPadding(px(12), px(8), px(12), px(8))
+        background = TruckBar.chamfer(BLACK, OUTLINE_DULL, px(12).toFloat())
+        isFocusable = true; setOnClickListener { click() }
+        accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info); info.className = android.widget.Button::class.java.name
+            }
+        }
+        setOnFocusChangeListener { view, focus -> view.foreground = if (focus) TruckBar.chamfer(0, WHITE, px(8).toFloat()) else null }
+    }
+
+    fun open(initial: EnergyKind) {
+        if (BridgeService.latestTruck.gear != 4) return
+        kind = initial; soc = false; selectedId = null; cursor = null; resetZoom()
+        visibility = VISIBLE; refresh()
+    }
+    fun close(): Boolean = (visibility == VISIBLE).also { if (it) visibility = GONE }
+    fun truck(t: Truck) {
+        if (t.gear != 4) close()
+        else if (visibility == VISIBLE && source().filter { it.kind == kind }.sortedByDescending { it.start } != data) refresh()
+    }
+    private fun selectKind(value: EnergyKind) { kind = value; soc = false; selectedId = null; cursor = null; resetZoom(); refresh() }
+
+    private fun at(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
+    private fun clock(ms: Long, pattern: String = "H:mm") = DateTimeFormatter.ofPattern(pattern, Locale.getDefault()).format(at(ms))
+    /** "Today 9:12", "Yesterday", "Dec 1"; the time is added when two listed drives share a day. */
+    private fun dayName(s: EnergySession, withTime: Boolean = false): String {
+        val today = LocalDate.now(ZoneId.systemDefault())
+        val name = when (at(s.start).toLocalDate()) { today -> "Today"; today.minusDays(1) -> "Yesterday"; else -> clock(s.start, "MMM d") }
+        return name + (if (name == "Today" || withTime) " ${clock(s.start)}" else "") + if (s.active) " · recording" else ""
+    }
+    private fun recovery(s: EnergySession) = if (s.hasEnergy && s.used > 0) "${(s.recovered / s.used * 100).roundToInt()}% recovered" else "Recovery —"
+    private fun distance(s: EnergySession) = if (s.startOdo == null && s.speedMs == 0L) "Distance —" else "${one(s.meters / if (miles()) 1609.344 else 1000.0)} ${if (miles()) "mi" else "km"}"
+    private fun energy(s: EnergySession, n: Double) = if (s.hasEnergy) one(n) else "—"
+    private fun previousCharge() = if (kind == EnergyKind.CHARGE) data.getOrNull(data.indexOfFirst { it.id == selectedId } + 1) else null
+    private fun battery(s: EnergySession) = s.points.mapNotNull { it.percent }.let { "${it.firstOrNull()?.roundToInt() ?: "—"}% → ${it.lastOrNull()?.roundToInt() ?: "—"}%" }
+    private fun miles() = BridgeService.latestTruck.miles ?: Truck.localeMiles()
+    /** m/s to mph or km/h. */
+    private fun speedFactor() = if (miles()) 2.23694f else 3.6f
+    private fun mph(s: Float?) = s?.let { "${(it * speedFactor()).roundToInt()} ${if (miles()) "mph" else "km/h"}" } ?: "—"
+    private fun duration(s: EnergySession) = BarText.duration(((s.end - s.start) / 1000).toInt())
+    private fun one(v: Double) = String.format(Locale.US, "%.1f", v)
+
+    fun refresh() {
+        data = source().filter { it.kind == kind }.sortedByDescending { it.start }
+        val next = data.firstOrNull { it.id == selectedId } ?: data.firstOrNull()
+        if (next?.id != selectedId) { cursor = null; resetZoom() }
+        selectedId = next?.id; chosen = next
+        title.text = if (kind == EnergyKind.DRIVE) "Drive analysis" else "Energy report"
+        comparison.removeAllViews()
+        tableScroll.visibility = if (kind == EnergyKind.DRIVE && next != null) VISIBLE else GONE
+        if (kind == EnergyKind.DRIVE && next != null) {
+            tableRow(listOf("Drive", "Distance", "Time", "Energy used", "Regen", "Recovered", "Avg speed", "Peak speed", "Efficiency"))
+            val recent = data.take(3)
+            recent.forEach { s ->
+                // Missing power data still counts the miles, so an incomplete drive's mi/kWh would read too high.
+                val efficiency = if (s.incomplete) "—" else Trip.efficiency((s.net * 1000).toFloat(), s.meters.toFloat(), miles()) ?: "—"
+                val shared = recent.count { at(it.start).toLocalDate() == at(s.start).toLocalDate() } > 1
+                val values = listOf(dayName(s, shared), distance(s), duration(s), "${energy(s, s.used)} kWh", "${energy(s, s.recovered)} kWh",
+                    recovery(s).removeSuffix(" recovered"), mph(s.avgSpeed), mph(s.peakSpeed), efficiency)
+                tableRow(values, s.id == selectedId) { selectedId = s.id; cursor = null; resetZoom(); refresh() }
+            }
+        }
+        summary.text = next?.let { s ->
+            // A charge shows its numbers in the metric cards instead (the summary is hidden for it).
+            if (kind == EnergyKind.DRIVE) "${dayName(s)}   |   ${recovery(s)}   |   Peak ${mph(s.peakSpeed)} · Avg ${mph(s.avgSpeed)}" else ""
+        } ?: if (kind == EnergyKind.DRIVE) "No drives recorded yet. Drive, then park to see your report." else "No charges recorded yet. Reports begin when the truck supplies charging data."
+        summary.visibility = if (kind == EnergyKind.DRIVE || next == null) VISIBLE else GONE
+        summary.maxLines = if (next == null) 3 else 1; summary.ellipsize = TextUtils.TruncateAt.END
+        metricsScroll.visibility = if (kind == EnergyKind.CHARGE && next != null) VISIBLE else GONE
+        if (kind == EnergyKind.CHARGE && next != null) {
+            val values = listOf(
+                "Battery" to battery(next),
+                "Energy added" to "${if (next.measuredAdded || next.hasEnergy) BarText.number(next.added.toFloat()) else "—"} kWh", (if (next.incomplete) "Recording window" else "Duration") to duration(next),
+                (if (next.incomplete) "Recorded peak" else "Peak power") to "${next.peakKw?.let(BarText::number) ?: "—"} kW",
+                (if (next.incomplete) "Recorded average" else "Average power") to "${next.avgKw?.let(BarText::number) ?: "—"} kW")
+            if (metricValues.isEmpty()) {
+                metrics.addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(sessionHeading)
+                    addView(sessionTime, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
+                }, LinearLayout.LayoutParams(0, -2, 1.3f))
+                values.forEachIndexed { i, (heading, _) ->
+                    metrics.addView(View(context).apply { setBackgroundColor(OUTLINE_DULL) }, LinearLayout.LayoutParams(px(1).coerceAtLeast(1), px(60)))
+                    metrics.addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL; setPadding(px(22), 0, px(12), 0)
+                        // Battery's label sits above its value; the others' below.
+                        val value = label(if (i == 0) 50f else 34f).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; metricValues += this }
+                        val name = label(if (i == 0) 20f else 21f, if (i == 0) WHITE else MUTED).apply { text = heading; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO; metricLabels += this }
+                        if (i == 0) { addView(name); addView(value, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(6) }) }
+                        else { addView(value); addView(name, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) }) }
+                    }, LinearLayout.LayoutParams(0, -2, if (i == 0) 1.6f else 1f))
+                }
+            }
+            sessionHeading.text = if (next.id == data.firstOrNull()?.id) "Latest charge" else "Charge session"
+            sessionTime.text = "${dayName(next).substringBefore(' ').let { if (it == "Today" || it == "Yesterday") it else clock(next.start, "MMM d") }} • ${clock(next.start)}–${clock(next.end)}"
+            sessionTime.maxLines = 1; sessionTime.ellipsize = TextUtils.TruncateAt.END
+            values.forEachIndexed { i, (heading, value) ->
+                metricValues[i].apply { text = value; contentDescription = "$heading $value" }
+                metricLabels[i].text = heading
+            }
+        }
+
+        lead.setTextSize(TypedValue.COMPLEX_UNIT_PX, (if (kind == EnergyKind.CHARGE && next != null) 30f else 21f) * scale)
+        lead.text = if (kind == EnergyKind.DRIVE) "Recovery = regen energy / energy used"
+            else next?.let { "${battery(it)} in ${duration(it)}" } ?: ""
+        note.text = EnergyReports.problem.ifEmpty {
+            (if (next?.incomplete == true) "Partial recording: gaps are not filled in. " else "") +
+                (if (kind == EnergyKind.CHARGE && next?.measuredAdded == false) "Energy added is estimated from power. " else "") +
+                    "Pinch to zoom, two fingers to pan, drag along the graph to inspect."
+        }
+        updateCharts()
+    }
+
+    private fun tableRow(values: List<String>, selected: Boolean? = null, click: (() -> Unit)? = null) {
+        val weights = floatArrayOf(1.3f, .85f, .7f, 1f, .85f, .9f, .85f, .85f, 1f)
+        val row = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(px(12), 0, px(12), 0)
+            if (selected == true) background = TruckBar.chamfer(0xFF24272A.toInt(), 0xFF686E73.toInt(), px(8).toFloat())
+            if (click != null) { setOnClickListener { click() }; isFocusable = true; contentDescription = values.joinToString(", ") }
+            setOnFocusChangeListener { view, focus -> view.foreground = if (focus) TruckBar.chamfer(0, WHITE, px(8).toFloat()) else null }
+        }
+        values.forEachIndexed { i, value ->
+            row.addView(label(if (selected == null) 21f else 25f, if (selected != null && i == 5) GREEN else WHITE).apply {
+                text = value; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                if (i > 0) gravity = Gravity.CENTER_HORIZONTAL
+                importantForAccessibility = if (click != null) IMPORTANT_FOR_ACCESSIBILITY_NO else IMPORTANT_FOR_ACCESSIBILITY_YES
+            }, LinearLayout.LayoutParams(0, -2, weights[i]))
+        }
+        comparison.addView(row, LinearLayout.LayoutParams(-1, px(if (selected == null) 40 else 46)))
+        if (selected != null) comparison.addView(View(context).apply { setBackgroundColor(0xFF34383B.toInt()) }, LinearLayout.LayoutParams(-1, px(1).coerceAtLeast(1)))
+    }
+
+    private fun underline(v: TextView, selected: Boolean) {
+        v.setTextColor(if (selected) WHITE else MUTED)
+        v.background = object : Drawable() {
+            private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            override fun draw(c: Canvas) {
+                if (selected || v.hasFocus()) {
+                    paint.color = WHITE; paint.strokeWidth = px(if (selected) 3 else 1).toFloat()
+                    c.drawLine(bounds.left + px(10).toFloat(), bounds.bottom - px(2).toFloat(), bounds.right - px(10).toFloat(), bounds.bottom - px(2).toFloat(), paint)
+                }
+            }
+            override fun setAlpha(alpha: Int) {}
+            override fun setColorFilter(colorFilter: ColorFilter?) {}
+            @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
+        }
+    }
+
+    private fun updateCharts() {
+        compare = kind == EnergyKind.CHARGE && previousCharge() != null
+        driveTab.isSelected = kind == EnergyKind.DRIVE; chargeTab.isSelected = kind == EnergyKind.CHARGE
+        underline(driveTab, kind == EnergyKind.DRIVE); underline(chargeTab, kind == EnergyKind.CHARGE)
+        listOf(socTab, timeTab).forEach { v ->
+            val selected = (v == socTab) == soc
+            v.background = if (selected) TruckBar.chamfer(BLACK, WHITE, px(10).toFloat()) else null
+            v.setTextColor(if (selected) WHITE else MUTED); v.isSelected = selected
+        }
+        val charging = kind == EnergyKind.CHARGE
+        chartControls.visibility = if (charging && chosen != null) VISIBLE else GONE
+        power.visibility = if (chosen == null) GONE else VISIBLE
+        strip.visibility = if (chosen == null) GONE else VISIBLE
+        zoomChanged()
+        if (chosen == null) { inspection.text = ""; return }
+        val s = chosen!!
+        if (cursor == null) {
+            val points = s.points.filter { it.kw != null || it.speed != null }
+            cursor = if (charging && soc) points.filter { it.percent != null }.minByOrNull { abs(it.percent!! - 50f) }?.ms
+                else points.minByOrNull { abs(it.ms - (s.end - s.start) / 2) }?.ms
+        }
+        val p = cursor?.let { at -> s.points.filter { it.kw != null || it.speed != null || it.percent != null }.minByOrNull { abs(it.ms - at) } } ?: s.points.firstOrNull()
+        inspection.text = p?.let { point ->
+            "${mmss(point.ms)}   " +
+                if (charging) "${point.percent?.let { "${one(it.toDouble())}%" } ?: "—"}   ${point.kw?.let { "${BarText.number(max(0f, -it))} kW" } ?: "—"}"
+                else "Power ${point.kw?.let { "${if (it < 0) "−" else ""}${BarText.number(abs(it))} kW" } ?: "—"}   Speed ${mph(point.speed)}"
+        } ?: "No samples available"
+        power.contentDescription = "${if (charging) "Charging power" else "Power, regen and speed"} graph${if (zoomed) ", zoomed to ${windowText()}" else ""}. ${inspection.text}. Swipe forward or back to inspect samples."
+        power.invalidate(); strip.invalidate()
+    }
+
+    /** Runs of samples (split at gaps) as one curve path and one filled-area path down to a base line. Monotone slopes: no overshoot. */
+    private class Tracer {
+        private val xs = FloatArray(EnergyHistory.MAX_POINTS + 2)
+        private val ys = FloatArray(EnergyHistory.MAX_POINTS + 2)
+        val curve = Path(); val area = Path()
+        private fun slope(i: Int, n: Int): Float {
+            fun secant(a: Int, b: Int) = if (xs[b] - xs[a] > .001f) (ys[b] - ys[a]) / (xs[b] - xs[a]) else 0f
+            if (i == 0) return if (n > 1) secant(0, 1) else 0f
+            if (i == n - 1) return secant(i - 1, i)
+            val before = secant(i - 1, i); val after = secant(i, i + 1)
+            return if (before * after <= 0f) 0f else 2 * before * after / (before + after)
+        }
+        fun trace(points: List<EnergyPoint>, x: (EnergyPoint) -> Float?, y: (EnergyPoint) -> Float?, base: Float): Tracer {
+            curve.reset(); area.reset(); var n = 0
+            fun flush() {
+                if (n == 0) return
+                curve.moveTo(xs[0], ys[0]); area.moveTo(xs[0], base); area.lineTo(xs[0], ys[0])
+                for (i in 1 until n) {
+                    val dx = xs[i] - xs[i - 1]
+                    if (dx <= .001f) { curve.lineTo(xs[i], ys[i]); area.lineTo(xs[i], ys[i]); continue }
+                    val first = slope(i - 1, n) * dx / 3; val last = slope(i, n) * dx / 3
+                    curve.cubicTo(xs[i - 1] + dx / 3, ys[i - 1] + first, xs[i] - dx / 3, ys[i] - last, xs[i], ys[i])
+                    area.cubicTo(xs[i - 1] + dx / 3, ys[i - 1] + first, xs[i] - dx / 3, ys[i] - last, xs[i], ys[i])
+                }
+                area.lineTo(xs[n - 1], base); area.close(); n = 0
+            }
+            points.forEach { p ->
+                val xx = x(p); val yy = y(p)
+                if (p.gap || xx == null || yy == null) flush()
+                if (xx != null && yy != null) { if (n == xs.size) flush(); xs[n] = xx; ys[n] = yy; n++ }
+            }
+            flush(); return this
+        }
+    }
+
+    /** Whole time of the graph: this drive or charge fills the width (a longer previous charge is cut off at the edge). */
+    private fun timeSpan(): Long = chosen?.let { it.end - it.start }?.coerceAtLeast(1) ?: 1
+    /** Where a sample sits across the whole graph, 0..1 (battery % on the % scale, else time). */
+    private fun frac(p: EnergyPoint): Float? = if (kind == EnergyKind.CHARGE && soc) p.percent?.div(100f) else p.ms / timeSpan().toFloat()
+    private fun kw(p: EnergyPoint): Float? = p.kw?.let { if (kind == EnergyKind.CHARGE) max(0f, -it) else it }?.takeIf { it.isFinite() }
+    private fun speedOf(p: EnergyPoint): Float? = p.speed?.times(speedFactor())?.takeIf { it.isFinite() }
+    private fun shown(p: EnergyPoint) = kw(p) != null || (kind == EnergyKind.DRIVE && speedOf(p) != null)
+    /** The sample nearest the cursor (graph and strip). */
+    private fun cursorPoint(): EnergyPoint? = chosen?.points?.filter { shown(it) && frac(it) != null }?.minByOrNull { abs(it.ms - (cursor ?: 0)) }
+    private var scaleOf: Pair<EnergySession, EnergySession?>? = null
+    private var kwScaleCache = Triple(0f, 0f, 0f)
+    /** kW scale for the whole session (zooming never rescales it): low, high, step. Kept per session, not redone every frame. */
+    private fun kwScale(s: EnergySession, other: EnergySession?): Triple<Float, Float, Float> {
+        scaleOf?.let { if (it.first === s && it.second === other) return kwScaleCache }
+        scaleOf = s to other; kwScaleCache = kwScaleOf(s, other); return kwScaleCache
+    }
+    private fun kwScaleOf(s: EnergySession, other: EnergySession?): Triple<Float, Float, Float> {
+        val values = (s.points + other?.points.orEmpty()).mapNotNull(::kw)
+        val min = if (kind == EnergyKind.CHARGE) 0f else minOf(0f, values.minOrNull() ?: 0f)
+        val top = max(20f, values.maxOrNull() ?: 0f)
+        val rough = (top - min) / 4
+        val step = when { rough <= 10 -> 10f; rough <= 25 -> 25f; rough <= 50 -> 50f; rough <= 100 -> 100f; else -> ceil(rough / 100) * 100 }
+        return Triple(floor(min / step) * step, ceil(top / step) * step, step)
+    }
+    private fun mmss(ms: Long) = String.format(Locale.US, "%d:%02d", ms / 60_000, ms / 1000 % 60)
+    /** "7–13 min of 25 min", or the battery range on the % scale. */
+    private fun windowText(): String {
+        if (kind == EnergyKind.CHARGE && soc) return "${(winA * 100).roundToInt()}–${(winB * 100).roundToInt()}% of battery"
+        val min = timeSpan() / 60_000f
+        fun m(f: Float) = (f * min).let { if (min < 10) one(it.toDouble()) else "${it.roundToInt()}" }
+        return "${m(winA)}–${m(winB)} min of ${m(1f)} min"
+    }
+    private fun zoomChanged() {
+        resetZoom.visibility = if (zoomed) VISIBLE else GONE
+        strip.contentDescription = "Whole ${if (kind == EnergyKind.CHARGE) "charge" else "drive"}${if (zoomed) ", showing ${windowText()}" else ""}. Drag to move the window."
+        power.invalidate(); strip.invalidate()
+    }
+
+    /** Shared drawing: raised cards, chips, dots. */
+    private inner class Ink {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.of(context) }
+        val box = RectF()
+        val dash by lazy { android.graphics.DashPathEffect(floatArrayOf(px(9).toFloat(), px(7).toFloat()), 0f) }
+        fun reset(color: Int, style: Paint.Style = Paint.Style.FILL, stroke: Float = 0f) {
+            paint.shader = null; paint.pathEffect = null; paint.clearShadowLayer(); paint.color = color; paint.style = style
+            paint.strokeWidth = stroke; paint.strokeJoin = Paint.Join.ROUND; paint.strokeCap = Paint.Cap.ROUND
+        }
+        fun text(c: Canvas, text: String, x: Float, y: Float, size: Float, color: Int = WHITE, align: Paint.Align = Paint.Align.LEFT, maxWidth: Float = Float.MAX_VALUE, weight: Int = Fonts.REGULAR) {
+            reset(color); paint.typeface = Fonts.of(context, weight); paint.textSize = px(size).toFloat(); paint.textAlign = align
+            val measured = paint.measureText(text)
+            if (measured > maxWidth && measured > 0) paint.textSize *= maxWidth / measured
+            c.drawText(text, x, y, paint); paint.typeface = Fonts.of(context)
+        }
+        fun width(text: String, size: Float) = paint.run { textSize = px(size).toFloat(); measureText(text) }
+        /** A raised card: soft drop shadow, lit top edge. */
+        fun card(c: Canvas, l: Float, t: Float, r: Float, b: Float, radius: Float = px(18).toFloat(), fill: Int = 0xFF15181B.toInt()) {
+            box.set(l, t, r, b)
+            reset(fill); paint.setShadowLayer(px(16).toFloat(), 0f, px(6).toFloat(), 0xD0000000.toInt()); c.drawRoundRect(box, radius, radius, paint)
+            reset(0xFF2A2F33.toInt(), Paint.Style.STROKE, px(1).coerceAtLeast(1).toFloat()); c.drawRoundRect(box, radius, radius, paint)
+            reset(0x30FFFFFF, Paint.Style.STROKE, px(1).coerceAtLeast(1).toFloat()); c.drawLine(l + radius, t + 1, r - radius, t + 1, paint)
+        }
+        /** A sunken plot panel inside a card. */
+        fun well(c: Canvas, l: Float, t: Float, r: Float, b: Float) {
+            box.set(l, t, r, b)
+            reset(0xFF0A0C0E.toInt()); paint.shader = LinearGradient(0f, t, 0f, b, 0xFF07080A.toInt(), 0xFF101316.toInt(), Shader.TileMode.CLAMP)
+            c.drawRoundRect(box, px(8).toFloat(), px(8).toFloat(), paint)
+            reset(0xFF23272A.toInt(), Paint.Style.STROKE, px(1).coerceAtLeast(1).toFloat()); c.drawRoundRect(box, px(8).toFloat(), px(8).toFloat(), paint)
+        }
+        /** A floating label with its own shadow, centered on x, its bottom at y. */
+        fun chip(c: Canvas, label: String, x: Float, y: Float, l: Float, r: Float) {
+            val w = width(label, 22f) + px(32); val h = px(42).toFloat()
+            val cx = x.coerceIn(l + w / 2, r - w / 2)
+            box.set(cx - w / 2, y - h, cx + w / 2, y)
+            reset(0xF01E2226.toInt()); paint.setShadowLayer(px(10).toFloat(), 0f, px(4).toFloat(), 0xC0000000.toInt()); c.drawRoundRect(box, px(9).toFloat(), px(9).toFloat(), paint)
+            reset(0xFF4A5055.toInt(), Paint.Style.STROKE, px(1.5f).toFloat()); c.drawRoundRect(box, px(9).toFloat(), px(9).toFloat(), paint)
+            text(c, label, cx, y - px(13), 22f, align = Paint.Align.CENTER)
+        }
+        fun dot(c: Canvas, x: Float, y: Float, color: Int = WHITE) {
+            reset(color); paint.setShadowLayer(px(8).toFloat(), 0f, 0f, color); c.drawCircle(x, y, px(8).toFloat(), paint)
+            reset(BLACK, Paint.Style.STROKE, px(2).toFloat()); c.drawCircle(x, y, px(8).toFloat(), paint)
+        }
+        /** A glowing line along [path]. */
+        fun glow(c: Canvas, path: Path, color: Int, stroke: Float, glowColor: Int = color) {
+            reset(color, Paint.Style.STROKE, px(stroke).toFloat()); paint.setShadowLayer(px(10).toFloat(), 0f, 0f, glowColor); c.drawPath(path, paint)
+            paint.clearShadowLayer()
+        }
+    }
+
+    /** The one graph: power and regen as filled areas (with speed on its own scale while driving), zoomable by pinching. */
+    private inner class Graph : View(context) {
+        private val ink = Ink()
+        private val paint get() = ink.paint
+        private val trace = Tracer()
+        private val left get() = px(118).toFloat()
+        private val right get() = width - px(if (kind == EnergyKind.CHARGE) 40 else 104).toFloat()
+        private val top get() = px(if (kind == EnergyKind.CHARGE && !soc) 128 else 98).toFloat()
+        private val bottom get() = height - px(if (kind == EnergyKind.CHARGE) 96 else 64).toFloat()
+        private fun xf(f: Float) = left + (f - winA) / (winB - winA) * (right - left)
+        private fun xOf(p: EnergyPoint) = frac(p)?.let(::xf)
+        private var multi = false
+        private var lastFocus = 0f
+        private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(d: ScaleGestureDetector): Boolean { lastFocus = d.focusX; return true }
+            override fun onScale(d: ScaleGestureDetector): Boolean {
+                val span = (right - left).coerceAtLeast(1f); val w = winB - winA
+                val nw = (w / d.scaleFactor).coerceIn(MIN_WINDOW, 1f)
+                val at = ((d.focusX - left) / span).coerceIn(0f, 1f)
+                // Keep the spot under the fingers still, and move with them (two-finger pan).
+                val a = (winA + at * w - at * nw - (d.focusX - lastFocus) / span * nw).coerceIn(0f, 1f - nw)
+                lastFocus = d.focusX; winA = a; winB = a + nw; zoomChanged(); return true
+            }
+        })
+        init { isFocusable = true; isClickable = true; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES }
+
+        override fun onDraw(c: Canvas) {
+            super.onDraw(c)
+            val charging = kind == EnergyKind.CHARGE
+            ink.card(c, px(2).toFloat(), px(2).toFloat(), width - px(2).toFloat(), height - px(4).toFloat())
+            val title = if (charging) "Charging curve" else "Power, regen & speed"
+            ink.text(c, title, px(26).toFloat(), px(46).toFloat(), 30f, maxWidth = width * .3f, weight = Fonts.MEDIUM)
+            val s = chosen ?: return
+            val prev = if (compare && charging) previousCharge() else null
+            legend(c, charging, prev != null, px(26) + ink.width(title, 30f) + px(56))
+            ink.well(c, left, top, right, bottom)
+            val (low, high, step) = kwScale(s, prev)
+            fun y(v: Float) = bottom - (v - low) / (high - low) * (bottom - top)
+            val zero = y(0f)
+            for (i in 0..((high - low) / step).roundToInt()) {
+                val v = low + i * step
+                ink.reset(0xFF262B2F.toInt(), Paint.Style.STROKE, px(1).coerceAtLeast(1).toFloat()); c.drawLine(left, y(v), right, y(v), paint)
+                ink.text(c, (if (!charging && v > 0) "+" else "") + v.roundToInt(), left - px(14), y(v) + px(8), 22f, if (!charging && v < 0) GREEN else 0xFFB8BEC2.toInt(), Paint.Align.RIGHT)
+            }
+            ink.text(c, "kW", left - px(14), top - px(if (charging && !soc) 50 else 18), 22f, MUTED, Paint.Align.RIGHT)  // above the % marks
+            val mphTop = if (charging) 0f else max(10f, s.points.mapNotNull(::speedOf).maxOrNull() ?: 0f).let { ceil(it / 10) * 10 }
+            fun sy(v: Float) = bottom - v / mphTop * (bottom - top)
+            if (!charging) {
+                val every = if (mphTop <= 80) 10 else 20
+                for (v in 0..mphTop.toInt() step every) ink.text(c, "$v", right + px(16), sy(v.toFloat()) + px(8), 22f, 0xFFB8BEC2.toInt())
+                ink.text(c, if (miles()) "mph" else "km/h", right + px(16), top - px(18), 22f, MUTED)
+            }
+            xTicks(c, charging)
+            if (charging && !soc) percentTicks(c, s)
+            c.save(); c.clipRect(left, top, right, bottom)
+            if (charging) {
+                prev?.let { p ->
+                    trace.trace(p.points, ::xOf, { kw(it)?.let(::y) }, bottom)
+                    ink.reset(0xFFA9AEB2.toInt(), Paint.Style.STROKE, px(2.5f).toFloat()); paint.pathEffect = ink.dash; c.drawPath(trace.curve, paint)
+                }
+                trace.trace(s.points, ::xOf, { kw(it)?.let(::y) }, bottom)
+                depth(c, trace.area)
+                ink.reset(WHITE); paint.shader = LinearGradient(0f, top, 0f, bottom, 0x66E8EAED, 0x06E8EAED, Shader.TileMode.CLAMP); c.drawPath(trace.area, paint)
+                ink.glow(c, trace.curve, WHITE, 3f, 0xAAFFFFFF.toInt())
+            } else {
+                trace.trace(s.points, ::xOf, { kw(it)?.let(::y) }, zero)
+                depth(c, trace.area)
+                c.save(); c.clipRect(left, top, right, zero)
+                ink.reset(RED); paint.shader = LinearGradient(0f, top, 0f, zero, 0xE0EE2044.toInt(), 0x30EE2044, Shader.TileMode.CLAMP); c.drawPath(trace.area, paint)
+                ink.glow(c, trace.curve, RED, 2.5f); c.restore()
+                c.save(); c.clipRect(left, zero, right, bottom)
+                ink.reset(GREEN); paint.shader = LinearGradient(0f, zero, 0f, bottom, 0x3072D65C, 0xE072D65C.toInt(), Shader.TileMode.CLAMP); c.drawPath(trace.area, paint)
+                ink.glow(c, trace.curve, GREEN, 2.5f); c.restore()
+                ink.reset(WHITE, Paint.Style.STROKE, px(2).toFloat()); c.drawLine(left, zero, right, zero, paint)
+                s.avgSpeed?.let { avg ->
+                    val v = sy(avg * speedFactor())
+                    ink.reset(0xFFC9CED2.toInt(), Paint.Style.STROKE, px(1.5f).toFloat()); paint.pathEffect = ink.dash; c.drawLine(left, v, right, v, paint)
+                }
+                trace.trace(s.points, ::xOf, { speedOf(it)?.let(::sy) }, bottom)
+                ink.glow(c, trace.curve, WHITE, 3.5f, 0xCCFFFFFF.toInt())
+            }
+            c.restore()
+            callouts(c, s, prev, ::y, ::sy)
+            cursor(c, s, prev, ::y, ::sy)
+            if (hasFocus()) {
+                ink.reset(0xFF80878C.toInt(), Paint.Style.STROKE, px(1).toFloat())
+                ink.box.set(left - px(6), top - px(6), right + px(6), bottom + px(6)); c.drawRoundRect(ink.box, px(8).toFloat(), px(8).toFloat(), paint)
+            }
+        }
+
+        /** A dark copy of the filled area, a little lower: the layer floats above the panel. */
+        private fun depth(c: Canvas, area: Path) {
+            c.save(); c.translate(0f, px(6).toFloat()); ink.reset(0x70000000); c.drawPath(area, paint); c.restore()
+        }
+
+        private fun legend(c: Canvas, charging: Boolean, previous: Boolean, start: Float) {
+            var x = start
+            val limit = width - px(if (charging) 360 else 30)  // the Battery % | Time switch sits at the right while charging
+            fun item(name: String, mark: (Float) -> Unit) {
+                val end = x + px(52) + ink.width(name, 22f)
+                if (end > limit) { x = Float.MAX_VALUE / 2; return }
+                mark(x); ink.text(c, name, x + px(52), px(46).toFloat(), 22f); x = end + px(40)
+            }
+            fun lineMark(color: Int, dashed: Boolean) = { at: Float ->
+                ink.reset(color, Paint.Style.STROKE, px(4).toFloat()); if (dashed) paint.pathEffect = ink.dash; c.drawLine(at, px(38).toFloat(), at + px(40), px(38).toFloat(), paint)
+            }
+            fun boxMark(color: Int) = { at: Float -> ink.reset(color); ink.box.set(at + px(8), px(26).toFloat(), at + px(32), px(48).toFloat()); c.drawRoundRect(ink.box, px(4).toFloat(), px(4).toFloat(), paint) }
+            if (charging) {
+                item("Latest charge", lineMark(WHITE, false))
+                if (previous) item("Previous charge", lineMark(0xFFA9AEB2.toInt(), true))
+            } else {
+                item("Power", boxMark(RED)); item("Regen", boxMark(GREEN)); item("Speed", lineMark(WHITE, false)); item("Avg", lineMark(0xFFC9CED2.toInt(), true))
+            }
+        }
+
+        /** Round minutes (or seconds, or battery %) inside the zoom window. */
+        private fun xTicks(c: Canvas, charging: Boolean) {
+            val ticks = mutableListOf<Pair<Float, String>>()
+            if (charging && soc) {
+                val from = winA * 100; val to = winB * 100
+                val every = listOf(1, 2, 5, 10, 20).first { (to - from) / it <= 6 }
+                var v = ceil(from / every) * every
+                while (v <= to + .001f) { ticks += v / 100 to "${v.roundToInt()}%"; v += every }
+            } else {
+                val span = timeSpan() / 1000f; val from = winA * span; val to = winB * span
+                val every = listOf(10, 15, 30, 60, 120, 300, 600, 900, 1200, 1800, 3600, 7200).firstOrNull { (to - from) / it <= 6 } ?: 14_400
+                var v = ceil(from / every) * every
+                while (v <= to + .001f) { ticks += v / span to if (every < 60) "${v.roundToInt() / 60}:${String.format(Locale.US, "%02d", v.roundToInt() % 60)}" else "${(v / 60).roundToInt()} min"; v += every }
+            }
+            for ((f, label) in ticks) {
+                val xx = xf(f)
+                ink.reset(0xFF262B2F.toInt(), Paint.Style.STROKE, px(1).coerceAtLeast(1).toFloat()); c.drawLine(xx, top, xx, bottom, paint)
+                paint.color = 0xFF969DA2.toInt(); c.drawLine(xx, bottom, xx, bottom + px(8), paint)
+                ink.text(c, label, xx, bottom + px(36), 22f, 0xFFB8BEC2.toInt(), when { xx > right - px(50) -> Paint.Align.RIGHT; xx < left + px(50) -> Paint.Align.LEFT; else -> Paint.Align.CENTER })
+            }
+            if (kind == EnergyKind.CHARGE) ink.text(c, if (soc) "Battery charge" else "Time", (left + right) / 2, bottom + px(78), 23f, MUTED, Paint.Align.CENTER)
+        }
+
+        /** On the time scale, where the battery passed each round %, along the top. */
+        private fun percentTicks(c: Canvas, s: EnergySession) {
+            val pts = s.points.filter { it.percent != null }
+            val first = pts.firstOrNull()?.percent ?: return; val last = pts.last().percent!!
+            val every = if (last - first > 40) 10 else 5
+            var v = ceil(first / every) * every
+            var lastX = -Float.MAX_VALUE
+            while (v <= last) {
+                // The battery climbs fast at first: skip a mark that would crowd the one before it.
+                pts.firstOrNull { it.percent!! >= v }?.let(::xOf)?.takeIf { it in left..right && it - lastX >= px(70) }?.let { xx ->
+                    lastX = xx
+                    ink.reset(0xFF969DA2.toInt(), Paint.Style.STROKE, px(1.5f).toFloat()); c.drawLine(xx, top - px(10), xx, top, paint)
+                    ink.text(c, "${v.roundToInt()}%", xx, top - px(18), 21f, 0xFFB8BEC2.toInt(), Paint.Align.CENTER)
+                }
+                v += every
+            }
+        }
+
+        private fun callouts(c: Canvas, s: EnergySession, prev: EnergySession?, y: (Float) -> Float, sy: (Float) -> Float) {
+            fun inside(x: Float) = x in left..right
+            if (kind == EnergyKind.DRIVE) {
+                s.avgSpeed?.let { avg -> ink.chip(c, "Avg ${mph(avg)}", right - px(110), sy(avg * speedFactor()) - px(10), left, right) }
+                s.points.filter { speedOf(it) != null }.maxByOrNull { speedOf(it)!! }?.let { p ->
+                    val xx = xOf(p) ?: return@let
+                    if (inside(xx)) { val yy = sy(speedOf(p)!!); ink.dot(c, xx, yy); ink.chip(c, "Peak ${mph(p.speed)}", xx, yy - px(16), left, right) }
+                }
+                return
+            }
+            val peak = s.points.filter { kw(it) != null }.maxByOrNull { kw(it)!! }
+            peak?.let { p -> xOf(p)?.takeIf(::inside)?.let { xx -> val yy = y(kw(p)!!); ink.dot(c, xx, yy); ink.chip(c, "Peak ${BarText.number(kw(p)!!)} kW", xx + px(90), yy - px(18), left, right) } }
+            prev?.points?.filter { kw(it) != null }?.maxByOrNull { kw(it)!! }?.let { p ->
+                xOf(p)?.takeIf(::inside)?.let { xx -> ink.chip(c, "Previous ${BarText.number(kw(p)!!)} kW", xx + px(40), y(kw(p)!!) + px(58), left, right) }
+            }
+            val last = s.points.lastOrNull { kw(it) != null }
+            if (!s.active && last != null && last != peak) xOf(last)?.takeIf(::inside)?.let { xx ->
+                ink.chip(c, "Finished ${duration(s)}${last.percent?.let { " · ${it.roundToInt()}%" } ?: ""}", xx - px(60), y(kw(last)!!) - px(18), left, right)
+            }
+        }
+
+        /** The finger's line, dots on each curve, and a box with the numbers that follows it. */
+        private fun cursor(c: Canvas, s: EnergySession, prev: EnergySession?, y: (Float) -> Float, sy: (Float) -> Float) {
+            val p = cursorPoint() ?: return
+            val cx = xOf(p)?.takeIf { it in left..right } ?: return
+            ink.reset(WHITE, Paint.Style.STROKE, px(2).toFloat()); c.drawLine(cx, top, cx, bottom, paint)
+            ink.reset(0x40FFFFFF); c.drawCircle(cx, bottom - px(40), px(26).toFloat(), paint)
+            val rows = mutableListOf<Triple<String, String, Int>>()
+            if (kind == EnergyKind.DRIVE) {
+                rows += Triple("Speed", mph(p.speed), WHITE)
+                kw(p)?.let { v -> rows += if (v < 0) Triple("Regen", "${BarText.number(-v)} kW", GREEN) else Triple("Power", "${BarText.number(v)} kW", RED) }
+                    ?: run { rows += Triple("Power", "—", WHITE) }
+                rows += Triple("Battery", p.percent?.let { "${one(it.toDouble())}%" } ?: "—", WHITE)
+                kw(p)?.let { ink.dot(c, cx, y(it), if (it < 0) GREEN else RED) }
+                speedOf(p)?.let { ink.dot(c, cx, sy(it)) }
+            } else {
+                rows += Triple("Power", kw(p)?.let { "${BarText.number(it)} kW" } ?: "—", WHITE)
+                rows += Triple("Battery", p.percent?.let { "${it.roundToInt()}%" } ?: "—", WHITE)
+                rows += Triple("Added", "${one(addedTo(s, p.ms))} kWh", WHITE)
+                prev?.let { other ->
+                    val q = other.points.filter { kw(it) != null && frac(it) != null }.minByOrNull { abs(frac(it)!! - frac(p)!!) }
+                    rows += Triple("Previous", q?.let { "${BarText.number(kw(it)!!)} kW" } ?: "—", 0xFFB8BEC2.toInt())
+                    q?.let { ink.dot(c, cx, y(kw(it)!!), 0xFFA9AEB2.toInt()) }
+                }
+                kw(p)?.let { ink.dot(c, cx, y(it)) }
+            }
+            val w = px(330).toFloat(); val h = px(78 + 52 * rows.size).toFloat()
+            val l = if (cx + px(30) + w <= right) cx + px(30) else (cx - px(30) - w).coerceAtLeast(left)
+            val t = top + px(14)
+            ink.box.set(l, t, l + w, t + h)
+            ink.reset(0xF21C2024.toInt()); paint.setShadowLayer(px(18).toFloat(), 0f, px(8).toFloat(), 0xE0000000.toInt()); c.drawRoundRect(ink.box, px(14).toFloat(), px(14).toFloat(), paint)
+            ink.reset(0xFF4A5055.toInt(), Paint.Style.STROKE, px(1.5f).toFloat()); c.drawRoundRect(ink.box, px(14).toFloat(), px(14).toFloat(), paint)
+            ink.text(c, mmss(p.ms), l + px(22), t + px(46), 34f, weight = Fonts.MEDIUM)
+            ink.text(c, clock(s.start + p.ms), l + w - px(22), t + px(44), 22f, MUTED, Paint.Align.RIGHT)
+            ink.reset(0xFF3A4044.toInt(), Paint.Style.STROKE, px(1).coerceAtLeast(1).toFloat()); c.drawLine(l + px(22), t + px(64), l + w - px(22), t + px(64), paint)
+            rows.forEachIndexed { i, (name, value, color) ->
+                val yy = t + px(104 + 52 * i)
+                ink.text(c, name, l + px(22), yy, 24f, MUTED)
+                ink.text(c, value, l + w - px(22), yy, 28f, color, Paint.Align.RIGHT, w * .55f, Fonts.MEDIUM)
+            }
+        }
+
+
+        private fun inspect(x: Float) {
+            val s = chosen ?: return
+            val point = s.points.filter { shown(it) }.minByOrNull { abs((xOf(it) ?: Float.MAX_VALUE) - x) } ?: return
+            cursor = point.ms; updateCharts()
+        }
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (chosen == null) return false
+            pinch.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { multi = false; parent?.requestDisallowInterceptTouchEvent(true); inspect(event.x) }
+                MotionEvent.ACTION_POINTER_DOWN -> multi = true
+                MotionEvent.ACTION_MOVE -> if (!multi && !pinch.isInProgress) inspect(event.x)
+                MotionEvent.ACTION_UP -> { if (!multi) { inspect(event.x); performClick() }; parent?.requestDisallowInterceptTouchEvent(false) }
+                MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            return true
+        }
+        override fun performClick(): Boolean { super.performClick(); return true }
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+        }
+        override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+            if (action != AccessibilityNodeInfo.ACTION_SCROLL_FORWARD && action != AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) return super.performAccessibilityAction(action, arguments)
+            val points = chosen?.points?.filter(::shown).orEmpty()
+            if (points.isEmpty()) return false
+            val index = points.indices.minByOrNull { abs(points[it].ms - (cursor ?: 0)) } ?: 0
+            cursor = points[(index + if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) 1 else -1).coerceIn(points.indices)].ms
+            updateCharts(); announceForAccessibility(contentDescription); return true
+        }
+        override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null)
+            else -> super.onKeyDown(keyCode, event)
+        }
+    }
+
+    /** kWh put in from the start of the charge to [ms], from power over time (gaps add nothing). */
+    private fun addedTo(s: EnergySession, ms: Long): Double {
+        var kwh = 0.0; var before: EnergyPoint? = null
+        for (p in s.points) {
+            if (p.ms > ms) break
+            val a = before?.let(::kw); val b = kw(p)
+            if (before != null && !p.gap && a != null && b != null) kwh += (a + b) / 2.0 * (p.ms - before.ms) / 3_600_000.0
+            before = if (p.gap) null else p
+        }
+        return kwh
+    }
+
+    /** The whole drive or charge, small, with the zoom window on it: drag to move the window. */
+    private inner class Strip : View(context) {
+        private val ink = Ink()
+        private val paint get() = ink.paint
+        private val trace = Tracer()
+        private val l get() = px(96).toFloat()
+        private val r get() = width - px(96).toFloat()
+        private val t get() = px(54).toFloat()
+        private val b get() = height - px(18).toFloat()
+        private var grab = 0f
+        init { isFocusable = true; isClickable = true; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES }
+
+        override fun onDraw(c: Canvas) {
+            super.onDraw(c)
+            val charging = kind == EnergyKind.CHARGE
+            ink.card(c, px(2).toFloat(), px(2).toFloat(), width - px(2).toFloat(), height - px(4).toFloat(), px(14).toFloat())
+            val s = chosen ?: return
+            ink.text(c, "Whole ${if (charging) "charge" else "drive"}${if (zoomed) "   ·   Zoom ${one((1 / (winB - winA)).toDouble())}×   ·   ${windowText()}" else "   ·   pinch the graph to zoom in"}",
+                px(26).toFloat(), px(38).toFloat(), 22f, MUTED, maxWidth = width - px(60).toFloat())
+            ink.well(c, l, t, r, b)
+            fun xf(f: Float) = l + f * (r - l)
+            val prev = if (compare && charging) previousCharge() else null
+            val (low, high, _) = kwScale(s, prev)
+            fun y(v: Float) = b - (v - low) / (high - low) * (b - t)
+            c.save(); c.clipRect(l, t, r, b)
+            if (charging) {
+                prev?.let { p -> trace.trace(p.points, { frac(it)?.let(::xf) }, { kw(it)?.let(::y) }, b); ink.reset(0xFF8A9095.toInt(), Paint.Style.STROKE, px(1.5f).toFloat()); paint.pathEffect = ink.dash; c.drawPath(trace.curve, paint) }
+                trace.trace(s.points, { frac(it)?.let(::xf) }, { kw(it)?.let(::y) }, b)
+                ink.reset(0x55E8EAED); c.drawPath(trace.area, paint); ink.reset(WHITE, Paint.Style.STROKE, px(2).toFloat()); c.drawPath(trace.curve, paint)
+            } else {
+                val zero = y(0f)
+                trace.trace(s.points, { frac(it)?.let(::xf) }, { kw(it)?.let(::y) }, zero)
+                c.save(); c.clipRect(l, t, r, zero); ink.reset(0xB0EE2044.toInt()); c.drawPath(trace.area, paint); c.restore()
+                c.save(); c.clipRect(l, zero, r, b); ink.reset(0xB072D65C.toInt()); c.drawPath(trace.area, paint); c.restore()
+                val top = max(10f, s.points.mapNotNull(::speedOf).maxOrNull() ?: 0f)
+                trace.trace(s.points, { frac(it)?.let(::xf) }, { speedOf(it)?.let { v -> b - v / top * (b - t) } }, b)
+                ink.reset(0xFFC9CED2.toInt(), Paint.Style.STROKE, px(1.5f).toFloat()); c.drawPath(trace.curve, paint)
+            }
+            // Outside the window is dimmed; the window is outlined with a handle at each end.
+            ink.reset(0xB0000000.toInt()); c.drawRect(l, t, xf(winA), b, paint); c.drawRect(xf(winB), t, r, b, paint)
+            c.restore()
+            ink.box.set(xf(winA), t - px(4), xf(winB), b + px(4))
+            ink.reset(WHITE, Paint.Style.STROKE, px(3).toFloat()); paint.setShadowLayer(px(8).toFloat(), 0f, 0f, 0x99FFFFFF.toInt()); c.drawRoundRect(ink.box, px(8).toFloat(), px(8).toFloat(), paint)
+            for (edge in listOf(xf(winA), xf(winB))) { ink.reset(WHITE); ink.box.set(edge - px(6), (t + b) / 2 - px(20), edge + px(6), (t + b) / 2 + px(20)); c.drawRoundRect(ink.box, px(6).toFloat(), px(6).toFloat(), paint) }
+            cursorPoint()?.let(::frac)?.let { f -> ink.reset(0xCCFFFFFF.toInt(), Paint.Style.STROKE, px(1.5f).toFloat()); c.drawLine(xf(f), t, xf(f), b, paint) }
+            val end = if (charging && soc) "100%" else mmss(timeSpan())
+            ink.text(c, if (charging && soc) "0%" else "0:00", l - px(14), b - px(6), 21f, MUTED, Paint.Align.RIGHT)
+            ink.text(c, end, r + px(14), b - px(6), 21f, MUTED)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (chosen == null) return false
+            val f = ((event.x - l) / (r - l).coerceAtLeast(1f))
+            val w = winB - winA
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { parent?.requestDisallowInterceptTouchEvent(true); grab = if (f in winA..winB) f - winA else w / 2 }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { parent?.requestDisallowInterceptTouchEvent(false); if (event.actionMasked == MotionEvent.ACTION_UP) performClick() }
+            }
+            if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_MOVE) {
+                val a = (f - grab).coerceIn(0f, 1f - w); winA = a; winB = a + w; zoomChanged()
+            }
+            return true
+        }
+        override fun performClick(): Boolean { super.performClick(); return true }
+    }
+
+    private companion object {
+        const val RED = 0xFFEE2044.toInt()
+        const val GREEN = 0xFF72D65C.toInt()
+        const val STRIP_H = 120
+        /** Pinching stops at 25 times. */
+        const val MIN_WINDOW = 0.04f
+    }
+}

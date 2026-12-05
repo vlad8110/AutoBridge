@@ -43,6 +43,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var dot: SettingsDot
     private lateinit var settingsPanel: SettingsPanel
     private lateinit var weatherCard: WeatherCard
+    private lateinit var energyReport: EnergyReport
     /** A one-off message (settings, missing Wi-Fi details): a line in the start screen's log, and a toast while the
      *  settings page covers that log (it was never seen). */
     private fun show(text: String) {
@@ -66,9 +67,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         surface = SurfaceView(this).apply { holder.addCallback(this@MainActivity) }
         settingsPanel = SettingsPanel(this, editWifi = ::editWifi, toast = ::show, onShapeChanged = ::shapeChanged, onExit = ::exitApp)
         // The truck's data in a black strip under Android Auto (always shown).
-        truckBar = TruckBar(this).apply { onSettings = { settingsPanel.open() } }
+        truckBar = TruckBar(this).apply { onEq = { settingsPanel.openEq() } }
         weatherCard = WeatherCard(this)
-        truckBar.onWeather = { weatherCard.open(BridgeService.latestTruck) }  // hold P: only where the bar shows (tall screens)
+        energyReport = EnergyReport(this)
+        truckBar.onReport = { energyReport.open(it) }
+        truckBar.onWeather = { weatherCard.open(BridgeService.latestTruck) }
         // While Android Auto comes up: the phone, the truck and one rolling step card, with the status lines underneath.
         panel = StartScreen(this, onSettings = { settingsPanel.open() },
             onLog = { BridgeService.instance?.let { it.sendLogs("startup"); Unit } ?: show("AutoBridge isn't running yet") },
@@ -102,6 +105,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             })
             addView(settingsPanel, FrameLayout.LayoutParams(-1, -1))
             addView(weatherCard, FrameLayout.LayoutParams(-1, -1))  // over everything, the truck bar too
+            addView(energyReport, FrameLayout.LayoutParams(-1, -1))
         })
         root.setOnTouchListener(::onTouch)
         if (Settings.silverado(this)) useCurvedEdge()
@@ -118,10 +122,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 if (settingsPanel.visibility == View.VISIBLE && (l.startsWith("Log saved") || l.startsWith("Couldn't send the log"))) notice(l)
             }
         }
-        BridgeService.onTruck = { truckBar.show(it); settingsPanel.showTruck(it); weatherCard.truck(it) }
+        BridgeService.onTruck = { truckBar.show(it); settingsPanel.showTruck(it); energyReport.truck(it) }
         BridgeService.capture = ::screenshot
         BridgeService.onMoving = ::movingChanged
         truckBar.show(BridgeService.latestTruck)
+        energyReport.truck(BridgeService.latestTruck)
         shownMoving = null; movingCheck.run()  // a change while paused had no callback
         BridgeService.instance?.fullForeground()
         ClusterNav.resumed(this)
@@ -181,7 +186,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     /** What's new, 5 s later (past Android Auto's connect, when the driver reaches for it), never over Settings or Weather. */
     private fun whatsNew() { root.removeCallbacks(showWhatsNew); root.postDelayed(showWhatsNew, 5000) }
     private val showWhatsNew = Runnable {
-        if (!resumed || settingsPanel.visibility == View.VISIBLE || weatherCard.visibility == View.VISIBLE) return@Runnable
+        if (!resumed || settingsPanel.visibility == View.VISIBLE || weatherCard.visibility == View.VISIBLE || energyReport.visibility == View.VISIBLE) return@Runnable
         // The welcome and its agreement come first, once, in Park; What's new only after it.
         if (Guide.agreed(this)) WhatsNew.maybeShow(this) else if (BridgeService.instance?.moving == false) Guide.welcome(this)
     }
@@ -251,7 +256,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     override fun onDestroy() { wifiDialog?.dismiss(); notice?.dismiss(); super.onDestroy() }  // no leaked window when the app closes
 
     @Deprecated("Back gesture; this app has no AndroidX")
-    override fun onBackPressed() { if (!weatherCard.close() && !settingsPanel.close()) super.onBackPressed() }
+    override fun onBackPressed() { if (!energyReport.close() && !weatherCard.close() && !settingsPanel.close()) super.onBackPressed() }
 
     /**
      * The whole screen as a PNG: whatever is showing (Android Auto, the truck bar, settings, EQ). The video is

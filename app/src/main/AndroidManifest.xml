@@ -136,8 +136,11 @@
 
         <!-- Cluster turn-by-turn (ClusterNav). The Templates Host binds the service only after this
              activity has opened once; it lives in its own hidden task. -->
+        <!-- AndroidX declares FragmentActivity runtime-only. Lint cannot follow that superclass;
+             TruckBarChecks verifies this registered class really loads as an Activity on Android. -->
         <activity
             android:name="androidx.car.app.activity.CarAppActivity"
+            tools:ignore="Instantiatable"
             android:exported="false"
             android:launchMode="singleTask"
             android:taskAffinity="dev.autobridge.templates"
