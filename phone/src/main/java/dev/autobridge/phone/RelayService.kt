@@ -42,6 +42,9 @@ class RelayService : Service() {
         const val RUNNING = "Android Auto is running through the truck"
         /** True while Android Auto runs through the relay (the app's headline; a status line can scroll out of the history). */
         @Volatile var aaRunning = false
+        /** The pairing code the truck now running Android Auto proved; the screen keeps that truck's hotspot under it. */
+        @Volatile var truckCode: String? = null
+            private set
         @Volatile private var carLine: Socket? = null
 
         /** Asks the truck for its log over the line the truck keeps open; false if the truck isn't connected. */
@@ -191,11 +194,14 @@ class RelayService : Service() {
             carAddress = c.inetAddress  // set only once Android Auto really runs through it: a stray connect can't claim it
             phoneAddress = c.localAddress
             setupKey = waitingCarCode?.let { SetupKey(c.inetAddress, c.localAddress, it) }
+            truckCode = setupKey?.code
             waitingCarCode = null
             aaRunning = true
             Triple(a, c, ++sessions)
         }
         say(RUNNING)
+        // With the app open at this moment the hotspot is readable: keep it for this truck's Tests in the background.
+        truckCode?.let { code -> runCatching { WifiDetails.current(getSystemService(android.net.wifi.WifiManager::class.java)) }.getOrNull()?.let { WifiDetails.rememberFor(this, code, it) } }
         pipe(pair.first, pair.second, pair.third)
     }
 
@@ -237,13 +243,16 @@ class RelayService : Service() {
         // A truck first sends a nonce; the answer is then signed with the pairing code, so the truck can tell it's us.
         val nonce = runCatching { it.soTimeout = 3000; ByteArray(16).also { b -> java.io.DataInputStream(it.getInputStream()).readFully(b) } }.getOrNull()
         val authenticatedCode = setupKey?.takeIf { it.truck == s.inetAddress && it.phone == s.localAddress }?.code
-        val codes = WifiDetails.setupCodes(WifiDetails.pairCodes(this), authenticatedCode)
         val located = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val now = runCatching { WifiDetails.current(getSystemService(android.net.wifi.WifiManager::class.java)) }.getOrNull()
-        val d = WifiDetails.pick(now, WifiDetails.remembered(this), WifiDetails.savedHotspots(this).size)
-        val (reply, note) = WifiDetails.setupReply(located || d != null, d, d?.let { WifiDetails.password(this, it.ssid) })
+        if (now != null && authenticatedCode != null) WifiDetails.rememberFor(this, authenticatedCode, now)
+        val d = WifiDetails.pick(now, WifiDetails.remembered(this), WifiDetails.savedHotspots(this).size,
+            authenticatedCode?.let { WifiDetails.rememberedFor(this, it) })
+        val password = d?.let { WifiDetails.password(this, it.ssid) }
+        val (reply, note) = WifiDetails.setupReply(located || d != null, d, password)
         // Our version and release date for the truck's Settings; trucks read only the lines they know.
         val message = reply + "PHONE-VERSION ${BuildConfig.VERSION_NAME} ${BuildConfig.RELEASE_DATE}\n"
+        val codes = WifiDetails.setupCodes(WifiDetails.pairCodes(this), authenticatedCode, message)
         val signed = if (codes.isNotEmpty() && nonce != null) Pairing.signSetup(codes, nonce, message) else message
         runCatching { it.getOutputStream().write(signed.toByteArray()) }  // the truck shows the error line to the owner
         say(note)
@@ -292,7 +301,7 @@ class RelayService : Service() {
             try { from.getInputStream().copyTo(to.getOutputStream(), 64 * 1024) } catch (_: IOException) {}
             runCatching { a.close() }
             runCatching { b.close() }
-            synchronized(lock) { if (session == sessions) { aaRunning = false; setupKey = null } }  // the next truck may reuse these addresses
+            synchronized(lock) { if (session == sessions) { aaRunning = false; setupKey = null; truckCode = null } }  // the next truck may reuse these addresses
             say("Android Auto stopped. Waiting for the truck.")
         }
         copy(a, b)

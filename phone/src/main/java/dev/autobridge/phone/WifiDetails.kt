@@ -42,17 +42,24 @@ data class WifiDetails(val ssid: String, val bssid: String, val frequencyMhz: In
          * Never that one alone: right after New code the truck checks the new code while the session still holds the old one.
          * Newest first, so if the truck's 1 KB read ever cuts the answer short, it is an old truck's line that's lost.
          */
-        internal fun setupCodes(codes: List<String>, authenticatedCode: String?): List<String> =
-            (listOfNotNull(authenticatedCode?.takeIf { it in codes }) + codes.asReversed()).distinct().take(MAX_CODES)
+        internal fun setupCodes(codes: List<String>, authenticatedCode: String?, message: String? = null): List<String> {
+            val selected = (listOfNotNull(authenticatedCode?.takeIf { it in codes }) + codes.asReversed()).distinct().take(MAX_CODES)
+            // Each proof is "MAC " + 64 ASCII hex characters + newline. Preserve the proved code first, then the newest.
+            val room = message?.let { ((1024 - it.toByteArray(Charsets.UTF_8).size) / 69).coerceAtLeast(0) } ?: MAX_CODES
+            return selected.take(room)
+        }
         fun addPairCode(context: android.content.Context, code: String) {
             val codes = withCode(pairCodes(context), code)
             pairing(context).edit().clear().putString("codes", codes.joinToString("\n")).apply()
         }
-        fun forgetPairCodes(context: android.content.Context) = pairing(context).edit().clear().apply()
+        @Synchronized fun forgetPairCodes(context: android.content.Context) {
+            pairing(context).edit().clear().apply()
+            truckHotspots(context).edit().clear().apply()  // each was kept per code
+        }
         /** [code] moved to the newest end; every other truck's code stays. [setupCodes] keeps the Wi-Fi answer small. */
         fun withCode(codes: List<String>, code: String) = codes - code + code
-        /** Most codes that sign one Wi-Fi answer: each is a 69-byte line of the truck's 1 KB read (11 leave room for a 64-hex network name). */
-        const val MAX_CODES = 11  // shortcut: a 12th truck not used lately misses its pre-connect Test; past 11, the truck must send which code it wants
+        /** Maximum proof lines; the actual UTF-8 reply size may reduce this, never the stored pairings. */
+        const val MAX_CODES = 12
         private fun pairing(context: android.content.Context) = context.getSharedPreferences("pairing", android.content.Context.MODE_PRIVATE)
         fun setPassword(context: android.content.Context, ssid: String, password: String) =
             context.getSharedPreferences("hotspots", android.content.Context.MODE_PRIVATE).edit().putString(ssid, password).apply()
@@ -83,17 +90,42 @@ data class WifiDetails(val ssid: String, val bssid: String, val frequencyMhz: In
             }
 
         /**
-         * The hotspot to tell a truck about: what Android shows now, else the one last seen with the app open, but only
+         * The hotspot to tell a truck about: what Android shows now, else one seen with the app open, but only
          * when the phone is plainly on that same network: same router address and frequency, which Android doesn't hide.
-         * Otherwise any device on, say, home Wi-Fi on a common channel could ask for the truck's password. Not with
-         * passwords for several trucks saved ([trucks]): two trucks' hotspots can share both, so it could be the wrong one.
+         * Otherwise any device on, say, home Wi-Fi on a common channel could ask for the truck's password.
+         * [truckOwn]: the hotspot this phone saw while connected to the asking truck, which has proved its pairing code;
+         * it settles which truck this is. Without it, the last one seen is used only with one truck saved ([trucks]):
+         * two trucks' hotspots can share router address and frequency, so it could be the wrong one.
          */
-        fun pick(now: WifiDetails?, last: WifiDetails?, trucks: Int = 1): WifiDetails? = when {
+        fun pick(now: WifiDetails?, last: WifiDetails?, trucks: Int = 1, truckOwn: WifiDetails? = null): WifiDetails? = when {
             now != null && now.usable -> now
-            now == null || last == null || trucks > 1 -> null
-            now.gateway != 0 && now.gateway == last.gateway && now.frequencyMhz == last.frequencyMhz -> last
+            now == null -> null
+            truckOwn != null && sameNetwork(now, truckOwn) -> truckOwn
+            last == null || trucks > 1 -> null
+            sameNetwork(now, last) -> last
             else -> null
         }
+        private fun sameNetwork(now: WifiDetails, seen: WifiDetails) =
+            now.gateway != 0 && now.gateway == seen.gateway && now.frequencyMhz == seen.frequencyMhz
+
+        /**
+         * Kept per truck (by its pairing code) whenever the phone can read the hotspot while that truck is connected, so a
+         * Test from the truck is answered with the app in the background too (Android hides the name there), 12/5.
+         */
+        fun rememberFor(context: android.content.Context, code: String, d: WifiDetails) {
+            if (!d.usable) return
+            val k = key(code)
+            truckHotspots(context).edit().putString("$k.ssid", d.ssid).putString("$k.bssid", d.bssid)
+                .putInt("$k.mhz", d.frequencyMhz).putInt("$k.gateway", d.gateway).apply()
+        }
+        fun rememberedFor(context: android.content.Context, code: String): WifiDetails? = truckHotspots(context).let { p ->
+            val k = key(code)
+            WifiDetails(p.getString("$k.ssid", null) ?: return null, p.getString("$k.bssid", "")!!, p.getInt("$k.mhz", 0), p.getInt("$k.gateway", 0))
+        }
+        // Not the code itself: the key only has to tell trucks apart.
+        private fun key(code: String) = java.security.MessageDigest.getInstance("SHA-256").digest(code.toByteArray())
+            .take(8).joinToString("") { "%02x".format(it) }
+        private fun truckHotspots(context: android.content.Context) = context.getSharedPreferences("truckHotspots", android.content.Context.MODE_PRIVATE)
 
         fun channelOf(mhz: Int): Int = when {
             mhz == 2484 -> 14

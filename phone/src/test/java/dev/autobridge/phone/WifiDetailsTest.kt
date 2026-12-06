@@ -89,6 +89,17 @@ class SetupMessageTest {
         assertEquals(shown, WifiDetails.pick(shown, last, trucks = 2))
     }
 
+    @Test fun withSeveralTrucksTheAskingTrucksOwnHotspotIsUsedInTheBackground() {
+        val other = WifiDetails("OtherTruck", "02:1a:2b:3c:4d:5f", 5805, gateway = 0x0101a8c0)
+        val own = WifiDetails("MyTruck", "02:1a:2b:3c:4d:5e", 5805, gateway = 0x0101a8c0)
+        val hidden = WifiDetails("<unknown ssid>", "02:00:00:00:00:00", 5805, gateway = 0x0101a8c0)
+        // The last one seen was the other truck's: the asking truck's own hotspot wins, even with both look-alike networks.
+        assertEquals(own, WifiDetails.pick(hidden, other, trucks = 2, truckOwn = own))
+        // Its own hotspot, but the phone is plainly on another network now: nothing.
+        org.junit.Assert.assertNull(WifiDetails.pick(hidden.copy(gateway = 0x0100a8c0), other, trucks = 2, truckOwn = own))
+        org.junit.Assert.assertNull(WifiDetails.pick(null, other, trucks = 2, truckOwn = own))
+    }
+
     @Test fun addingKeepsEveryTruckAndTheWiFiAnswerFits() {
         assertEquals(listOf("A", "B"), WifiDetails.withCode(listOf("A"), "B"))
         assertEquals(listOf("B", "A"), WifiDetails.withCode(listOf("A", "B"), "A"))  // typed again: newest, not twice
@@ -99,7 +110,7 @@ class SetupMessageTest {
         org.junit.Assert.assertTrue(Pairing.signSetup(codes, Pairing.nonce(), longest).length <= 1024)
         // A network name Android can only give as hex (up to 64 characters) still fits.
         val hexName = WifiDetails("ab".repeat(32), "02:1a:2b:3c:4d:5e", 5805).setupMessage("p".repeat(63)) + "PHONE-VERSION 0.8.61-dev 2026-12-02\n"
-        org.junit.Assert.assertTrue(Pairing.signSetup(codes, Pairing.nonce(), hexName).length <= 1024)
+        org.junit.Assert.assertTrue(Pairing.signSetup(WifiDetails.setupCodes(codes, null, hexName), Pairing.nonce(), hexName).toByteArray(Charsets.UTF_8).size <= 1024)
     }
 
     @Test fun rightAfterNewCodeTheTrucksNewCodeStillSigns() {
