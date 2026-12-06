@@ -224,7 +224,7 @@ class MainActivity : Activity() {
                 when {
                     d == null -> "Join the truck's Wi-Fi hotspot, then tap Refresh."
                     !d.usable -> "Turn on Location on the phone, so it can read the hotspot name."
-                    else -> { details = d; WifiDetails.remember(this, d); null }
+                    else -> { details = d; WifiDetails.remember(this, d); RelayService.truckCode?.let { WifiDetails.rememberFor(this, it, d) }; null }
                 }
             }
         }

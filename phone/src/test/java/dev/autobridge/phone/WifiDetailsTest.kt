@@ -89,6 +89,17 @@ class SetupMessageTest {
         assertEquals(shown, WifiDetails.pick(shown, last, trucks = 2))
     }
 
+    @Test fun withSeveralTrucksTheAskingTrucksOwnHotspotIsUsedInTheBackground() {
+        val other = WifiDetails("OtherTruck", "02:1a:2b:3c:4d:5f", 5805, gateway = 0x0101a8c0)
+        val own = WifiDetails("MyTruck", "02:1a:2b:3c:4d:5e", 5805, gateway = 0x0101a8c0)
+        val hidden = WifiDetails("<unknown ssid>", "02:00:00:00:00:00", 5805, gateway = 0x0101a8c0)
+        // The last one seen was the other truck's: the asking truck's own hotspot wins, even with both look-alike networks.
+        assertEquals(own, WifiDetails.pick(hidden, other, trucks = 2, truckOwn = own))
+        // Its own hotspot, but the phone is plainly on another network now: nothing.
+        org.junit.Assert.assertNull(WifiDetails.pick(hidden.copy(gateway = 0x0100a8c0), other, trucks = 2, truckOwn = own))
+        org.junit.Assert.assertNull(WifiDetails.pick(null, other, trucks = 2, truckOwn = own))
+    }
+
     @Test fun addingKeepsEveryTruckAndTheWiFiAnswerFits() {
         assertEquals(listOf("A", "B"), WifiDetails.withCode(listOf("A"), "B"))
         assertEquals(listOf("B", "A"), WifiDetails.withCode(listOf("A", "B"), "A"))  // typed again: newest, not twice
