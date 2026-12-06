@@ -4,6 +4,7 @@ What changed in each AutoBridge version since the project went public (November 
 The truck app comes from the Play Store test. The phone app is on the [Releases](https://github.com/vlad8110/AutoBridge/releases) page; this link always downloads the newest one: https://github.com/vlad8110/AutoBridge/releases/latest/download/AutoBridge-Phone.apk
 
 ## Unreleased
+- Hidden pairing codes now match Dev: the last 4 characters stay visible, with dashes preserved. A parked tap still reveals the existing full code for 3 minutes; saved pairings and hotspot details are unchanged.
 - Weather uses the newer Dev layout: days and Close along the bottom, units under the date, larger details and radar, and a smooth hourly temperature curve with labels and glow.
 - Drive analysis pages through saved drives three at a time with Newer/Older; completed drives under 0.1 mile are hidden from the list without deleting their recordings. Close is on the left.
 - Background Wi-Fi Test remembers each proved truck's own hotspot, with separate per-code entries. The cache is used only on the matching network and cleared by Forget all; session identity is cleared when the connection ends.

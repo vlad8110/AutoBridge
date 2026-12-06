@@ -66,6 +66,26 @@ class PairingControlsTest {
         assertEquals(oldCode, Settings(activity.get()).pairCode)
     }
 
+    @Test fun hiddenCodeMatchesDevForLegacyAndCurrentCodesWithoutReplacingEither() {
+        val prefs = activity.get().getSharedPreferences("autobridge", Context.MODE_PRIVATE)
+        for (code in listOf(oldCode, "K7QM-3XRP-9TWD-6HVN")) {
+            prefs.edit().putString("pairCode", code).commit()
+            val before = prefs.all.toMap()
+            panel.close(); panel.open()
+            val expected = if (code == oldCode) "••••-••••-9TWD" else "••••-••••-••••-6HVN"
+            assertEquals(expected, pairing.text.toString())
+            assertTrue(pairing.contentDescription.toString().contains("hidden"))
+            assertTrue(pairing.performClick())
+            assertEquals(code, pairing.text.toString())
+            advance(180_000)
+            assertEquals(expected, pairing.text.toString())
+            panel.close(); panel.open()
+            assertEquals(expected, pairing.text.toString())
+            assertEquals(before, prefs.all)
+            assertEquals(code, Settings(activity.get()).pairCode)
+        }
+    }
+
     @Test fun parkedTapShowsTheExistingLegacyCodeAndTalkBackUntilThreeMinutes() {
         assertTrue(pairing.performClick())
         assertEquals(oldCode, pairing.text.toString())
