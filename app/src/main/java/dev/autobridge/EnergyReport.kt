@@ -60,6 +60,10 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
     private val socTab = button("Battery %") { soc = true; resetZoom(); updateCharts() }
     private val power = Graph()
     private val strip = Strip()
+    /** Which three drives the table shows: 0 is the latest three, 1 the three before them, and so on. */
+    private var drivePage = 0
+    private val newer = button("◀  Newer") { turn(-1) }
+    private val older = button("Older  ▶") { turn(1) }
     private val resetZoom = button("Reset zoom") { resetZoom(); zoomChanged() }.apply { visibility = GONE }
     /** The zoom window, shared by the graph and the strip: fractions of the whole time (or of 0–100 % battery). */
     private var winA = 0f
@@ -79,12 +83,16 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
         addView(ScrollView(context).apply { isFillViewport = true; addView(page) }, LayoutParams(-1, -1))
         page.addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+            // Close on the left, the driver's side of the Sierra's screen.
             addView(button("Close") { close() }.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 30f * scale) }, LinearLayout.LayoutParams(px(145), px(62)))
+            addView(title, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(24) })
         })
         page.addView(LinearLayout(context).apply {
             addView(driveTab.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 28f * scale) }, LinearLayout.LayoutParams(px(170), px(50)))
             addView(chargeTab.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 28f * scale) }, LinearLayout.LayoutParams(px(170), px(50)).apply { marginStart = px(12) })
+            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(newer.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 26f * scale) }, LinearLayout.LayoutParams(px(190), px(50)))
+            addView(older.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 26f * scale) }, LinearLayout.LayoutParams(px(190), px(50)).apply { marginStart = px(12) })
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(4) })
         page.addView(tableScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(14) })
         page.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(22); bottomMargin = px(8) })
@@ -136,15 +144,23 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
 
     fun open(initial: EnergyKind) {
         if (BridgeService.latestTruck.gear != 4) return
-        kind = initial; soc = false; selectedId = null; cursor = null; resetZoom()
+        kind = initial; soc = false; selectedId = null; cursor = null; drivePage = 0; resetZoom()
         visibility = VISIBLE; refresh()
     }
     fun close(): Boolean = (visibility == VISIBLE).also { if (it) visibility = GONE }
     fun truck(t: Truck) {
         if (t.gear != 4) close()
-        else if (visibility == VISIBLE && source().filter { it.kind == kind }.sortedByDescending { it.start } != data) refresh()
+        else if (visibility == VISIBLE && listed() != data) refresh()
     }
-    private fun selectKind(value: EnergyKind) { kind = value; soc = false; selectedId = null; cursor = null; resetZoom(); refresh() }
+    private fun selectKind(value: EnergyKind) { kind = value; soc = false; selectedId = null; cursor = null; drivePage = 0; resetZoom(); refresh() }
+    /** Shows the next three newer (-1) or older (+1) drives and picks the first of them. */
+    private fun turn(by: Int) {
+        val p = (drivePage + by).coerceIn(0, maxOf(0, (data.size - 1) / 3))
+        if (p == drivePage) return
+        drivePage = p; selectedId = data.getOrNull(drivePage * 3)?.id; cursor = null; resetZoom(); refresh()
+    }
+    /** Newest first. A drive under 0.1 mi (moving the truck in the driveway) isn't listed once it has ended. */
+    private fun listed() = source().filter { it.kind == kind && !(kind == EnergyKind.DRIVE && short(it)) }.sortedByDescending { it.start }
 
     private fun at(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
     private fun clock(ms: Long, pattern: String = "H:mm") = DateTimeFormatter.ofPattern(pattern, Locale.getDefault()).format(at(ms))
@@ -160,6 +176,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
     private fun previousCharge() = if (kind == EnergyKind.CHARGE) data.getOrNull(data.indexOfFirst { it.id == selectedId } + 1) else null
     private fun battery(s: EnergySession) = s.points.mapNotNull { it.percent }.let { "${it.firstOrNull()?.roundToInt() ?: "—"}% → ${it.lastOrNull()?.roundToInt() ?: "—"}%" }
     private fun miles() = BridgeService.latestTruck.miles ?: Truck.localeMiles()
+    private fun short(s: EnergySession) = !s.active && !(s.startOdo == null && s.speedMs == 0L) && s.meters < SHORT_METERS
     /** m/s to mph or km/h. */
     private fun speedFactor() = if (miles()) 2.23694f else 3.6f
     private fun mph(s: Float?) = s?.let { "${(it * speedFactor()).roundToInt()} ${if (miles()) "mph" else "km/h"}" } ?: "—"
@@ -167,8 +184,9 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
     private fun one(v: Double) = String.format(Locale.US, "%.1f", v)
 
     fun refresh() {
-        data = source().filter { it.kind == kind }.sortedByDescending { it.start }
-        val next = data.firstOrNull { it.id == selectedId } ?: data.firstOrNull()
+        data = listed()
+        drivePage = drivePage.coerceIn(0, maxOf(0, (data.size - 1) / 3))
+        val next = data.firstOrNull { it.id == selectedId } ?: data.getOrNull(drivePage * 3)
         if (next?.id != selectedId) { cursor = null; resetZoom() }
         selectedId = next?.id; chosen = next
         title.text = if (kind == EnergyKind.DRIVE) "Drive analysis" else "Energy report"
@@ -176,7 +194,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
         tableScroll.visibility = if (kind == EnergyKind.DRIVE && next != null) VISIBLE else GONE
         if (kind == EnergyKind.DRIVE && next != null) {
             tableRow(listOf("Drive", "Distance", "Time", "Energy used", "Regen", "Recovered", "Avg speed", "Peak speed", "Efficiency"))
-            val recent = data.take(3)
+            val recent = data.drop(drivePage * 3).take(3)
             recent.forEach { s ->
                 // Missing power data still counts the miles, so an incomplete drive's mi/kWh would read too high.
                 val efficiency = if (s.incomplete) "—" else Trip.efficiency((s.net * 1000).toFloat(), s.meters.toFloat(), miles()) ?: "—"
@@ -186,6 +204,9 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
                 tableRow(values, s.id == selectedId) { selectedId = s.id; cursor = null; resetZoom(); refresh() }
             }
         }
+        val paging = kind == EnergyKind.DRIVE && data.size > 3
+        newer.visibility = if (paging) VISIBLE else GONE; older.visibility = newer.visibility
+        newer.alpha = if (drivePage > 0) 1f else .35f; older.alpha = if ((drivePage + 1) * 3 < data.size) 1f else .35f
         summary.text = next?.let { s ->
             // A charge shows its numbers in the metric cards instead (the summary is hidden for it).
             if (kind == EnergyKind.DRIVE) "${dayName(s)}   |   ${recovery(s)}   |   Peak ${mph(s.peakSpeed)} · Avg ${mph(s.avgSpeed)}" else ""
@@ -775,6 +796,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
         const val RED = 0xFFEE2044.toInt()
         const val GREEN = 0xFF72D65C.toInt()
         const val STRIP_H = 120
+        const val SHORT_METERS = 160.9344  // 0.1 mi
         /** Pinching stops at 25 times. */
         const val MIN_WINDOW = 0.04f
     }

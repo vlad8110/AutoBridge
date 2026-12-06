@@ -37,8 +37,8 @@ import kotlin.math.tan
 
 /**
  * The weather, full screen over everything (the truck bar too), opened by the temperature tile in any driving state
- * and closed with its Close button (on the driver's side) or Back. Seven days along the top; tapping one shows that day's
- * details beside a radar map with its rain or snow, and its hours across the bottom. Laid out on the 1006 x 986 mockup
+ * and closed with its ✕ (on the driver's side, beside the days) or Back. Seven days along the bottom; tapping one shows that
+ * day's details beside a radar map with its rain or snow, and its hours across the middle. Laid out on the 1006 x 986 mockup
  * and scaled to the screen.
  */
 class WeatherCard(c: Context) : FrameLayout(c) {
@@ -63,7 +63,6 @@ class WeatherCard(c: Context) : FrameLayout(c) {
 
     private val celsius = unit("°C", false)
     private val fahr = unit("°F", true)
-    private val place = text(18, WHITE)
 
     private inner class Tab {
         val name = text(18, WHITE, Fonts.MEDIUM); val temp = text(18, WHITE); val icon = text(22, WHITE)
@@ -125,16 +124,21 @@ class WeatherCard(c: Context) : FrameLayout(c) {
         val p = px(14)
         addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL; setPadding(p, p, p, p)
-            addView(header(), lp(-1, 48))
-            addView(LinearLayout(context).apply {
-                tabs.forEachIndexed { i, t -> addView(t.view.apply { setOnClickListener { sel = i; show() } }, weight(if (i > 0) 8 else 0)) }
-            }, lp(-1, 58).apply { topMargin = px(12) })
-            addView(alert, lp(-1, 44).apply { topMargin = px(12) })
+            // No title line: the details and map fill the top, and the days sit at the bottom, in easy reach (owner, 12/5).
+            addView(alert, lp(-1, 44).apply { bottomMargin = px(12) })
             addView(LinearLayout(context).apply {
                 addView(left(), lp(330, -1))
                 addView(mapBox(), weight(12))
-            }, lp(-1, 396).apply { topMargin = px(12) })
+            }, lp(-1, 456))
             addView(hourly(), weight(12, vertical = true))
+            addView(LinearLayout(context).apply {
+                // Close is a plain ✕ on the left, the driver's side of the Sierra's screen, in line with the days.
+                addView(text(26, WHITE, Fonts.MEDIUM).apply {
+                    text = "✕"; gravity = Gravity.CENTER; contentDescription = "Close"; background = box(0x26C62828, 12, RED)
+                    setOnClickListener { close() }
+                }, lp(58, -1))
+                tabs.forEach { t -> addView(t.view.apply { setOnClickListener { sel = tabs.indexOf(t); show() } }, weight(8)) }
+            }, lp(-1, 58).apply { topMargin = px(12) })
         }, LayoutParams(-1, -1))
     }
 
@@ -143,34 +147,26 @@ class WeatherCard(c: Context) : FrameLayout(c) {
         setOnClickListener { this@WeatherCard.fahrenheit = fahrenheit; show() }
     }
 
-    private fun header() = LinearLayout(context).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        // Close on the left, the driver's side of the Sierra's screen.
-        addView(text(17, WHITE, Fonts.MEDIUM).apply {
-            text = "✕  Close"; gravity = Gravity.CENTER; setPadding(px(18), 0, px(18), 0); background = box(0x26C62828, 23, RED)
-            setOnClickListener { close() }
-        }, lp(-2, 46).apply { marginEnd = px(16) })
-        addView(text(26, BRIGHT, Fonts.BOLD).apply { text = "Weather forecast" })
-        addView(LinearLayout(context).apply {
-            background = box(TILE, 24, EDGE2); val q = px(3); setPadding(q, q, q, q)
-            addView(celsius, lp(52, 38)); addView(fahr, lp(52, 38))
-        }, lp(-2, -2).apply { marginStart = px(16) })
-        addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-        addView(place, lp(-2, -2))
-    }
-
     private fun left() = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL; background = box(CARD, 18, EDGE); val p = px(12); setPadding(p, p, p, p)
         addView(FrameLayout(context).apply {
             background = sky
             addView(heroIcon, LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(px(16), px(14), 0, 0) })
-            addView(heroWhen, LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(0, px(16), px(16), 0) })
+            addView(LinearLayout(context).apply {
+                // °F / °C under the date.
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.END
+                addView(heroWhen)
+                addView(LinearLayout(context).apply {
+                    background = box(TILE, 24, EDGE2); val q = px(3); setPadding(q, q, q, q)
+                    addView(celsius, lp(52, 38)); addView(fahr, lp(52, 38))
+                }, lp(-2, -2).apply { topMargin = px(8) })
+            }, LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(0, px(16), px(16), 0) })
             addView(heroBig, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(px(16), 0, 0, px(10)) })
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.END
                 addView(heroCond); addView(heroSub, lp(-2, -2).apply { topMargin = px(4) })
             }, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(16), px(16)) })
-        }, lp(-1, 190))
+        }, lp(-1, 220))
         for (row in 0..1) addView(LinearLayout(context).apply {
             for (k in 0..2) addView(LinearLayout(context).apply {
                 // Label and value both centered across the whole tile, clear of its edges (the label sat on the left edge, 12/5).
@@ -249,7 +245,6 @@ class WeatherCard(c: Context) : FrameLayout(c) {
         legend.forEachIndexed { i, t -> t.text = (if (f) LEGEND_IN else LEGEND_MM)[i] }
         val w = Weather.forecast
         if (w == null) { heroCond.text = Weather.problem.ifEmpty { "Getting the weather…" }; alert.visibility = GONE; return }
-        place.text = if (w.place.isEmpty()) "" else "📍 ${w.place}"
         val days = Weather.upcoming(w).take(7).ifEmpty { return }
         sel = sel.coerceIn(0, days.lastIndex)
         tabs.forEachIndexed { i, t ->
@@ -359,14 +354,28 @@ class WeatherCard(c: Context) : FrameLayout(c) {
             val ok = temps.filterNot { it.isNaN() }
             if (ok.size < 2) return
             val lo = ok.min(); val span = (ok.max() - lo).takeIf { it > 0 } ?: 1.0
-            val line = Path()
-            temps.forEachIndexed { i, t ->
-                if (t.isNaN()) return@forEachIndexed
-                val x = i * (cw + gap) + cw / 2; val y = h * (0.14f + (1 - ((t - lo) / span).toFloat()) * 0.40f)
-                if (line.isEmpty) line.moveTo(x, y) else line.lineTo(x, y)
+            // More depth (owner, 12/5): a taller curve, a red glow fading down under it, a dot and the temperature at each hour.
+            val pts = temps.mapIndexedNotNull { i, t ->
+                if (t.isNaN()) null else Triple(i * (cw + gap) + cw / 2, h * (0.22f + (1 - ((t - lo) / span).toFloat()) * 0.50f), t)
             }
-            p.style = Paint.Style.STROKE; p.strokeWidth = px(2.5).toFloat(); p.color = LINE_RED
+            val line = Path()
+            pts.forEachIndexed { i, (x, y) ->
+                if (i == 0) { line.moveTo(x, y); return@forEachIndexed }
+                val (px0, py0) = pts[i - 1]; val mx = (px0 + x) / 2
+                line.cubicTo(mx, py0, mx, y, x, y)  // a smooth curve, not straight segments
+            }
+            val area = Path(line).apply { lineTo(pts.last().first, h); lineTo(pts.first().first, h); close() }
+            p.style = Paint.Style.FILL
+            p.shader = android.graphics.LinearGradient(0f, h * 0.2f, 0f, h, 0x66E53935, 0x00E53935, android.graphics.Shader.TileMode.CLAMP)
+            c.drawPath(area, p); p.shader = null
+            p.style = Paint.Style.STROKE; p.strokeWidth = px(3).toFloat(); p.color = LINE_RED
             c.drawPath(line, p)
+            p.style = Paint.Style.FILL; p.textSize = px(13).toFloat()
+            pts.forEach { (x, y, t) ->
+                p.color = LINE_RED; c.drawCircle(x, y, px(5).toFloat(), p)
+                p.color = WHITE; c.drawCircle(x, y, px(2).toFloat(), p)
+                c.drawText(deg(t), x, y - px(10), p)
+            }
         }
     }
 
