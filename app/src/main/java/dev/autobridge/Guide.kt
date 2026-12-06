@@ -18,7 +18,7 @@ object Guide {
     private const val FEATURES = "Android Auto: full screen, wireless, through your phone's hotspot.\n" +
         "Truck bar: large speed, trip, range, battery and charging readings. Tap range for the driver map, temperature for Weather or EQ for the equalizer.\n" +
         "Energy reports: while parked, tap the center bar. Drives shows your last 3 drives (tap one to see its power, regen and speed in one graph); Charging shows the latest charge against the one before. Drag along the graph for the numbers; pinch to zoom in, and drag the strip below to move along. Keeps 30 drives and 3 charges. Recording may pause when the truck sleeps; gaps stay visible.\n" +
-        "Equalizer: the gear while driving opens its presets; the full EQ and Settings open only in Park.\n" +
+        "Equalizer: stop at 0 mph to unlock full controls; they stay unlocked through 35 mph, then lock until the next stop. Presets stay available. Other Settings require Park.\n" +
         "Settings: screen size, status bar, truck bar, Driver map, voice assistant, hotspot, and Send log to the phone.\n" +
         "What's new: after each update, once, while parked."
     private const val AGREEMENT = "You use AutoBridge at your own risk. Keep your eyes on the road, obey the law, and change settings only " +

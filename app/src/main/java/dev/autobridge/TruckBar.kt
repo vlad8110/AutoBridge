@@ -205,7 +205,7 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
         val c = temperature()
         outside.contentDescription = "${c?.let { "Outside ${Weather.temp(it, fahrenheit())} degrees ${if (fahrenheit()) "Fahrenheit" else "Celsius"}" } ?: "Outside temperature unavailable"}" +
             "${if (BarText.portAlert(t)) ", charge port ${if (t.portConnected == true) "plugged in" else "open"}" else ""}. Opens Weather"
-        eq.contentDescription = "Equalizer ${if (eqOn) "on" else "off"}. ${if (BridgeService.instance?.moving == false) "Opens equalizer" else "Opens EQ presets"}"
+        eq.contentDescription = "Equalizer ${if (eqOn) "on" else "off"}. ${if (BridgeService.instance?.eqEditing == true) "Opens equalizer" else "Opens EQ presets"}"
         meter.contentDescription = when {
             t.charging -> "Charging, ${b.percent} percent, ${b.power} kilowatts, ${b.timeLeft} left, ${b.meterRight}, ${b.caption}"
             b.gear == "P" -> reports.lastOrNull()?.let { s ->

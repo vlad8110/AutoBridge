@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -21,37 +22,39 @@ import kotlin.math.roundToInt
 class EqPanel(context: Context, private val k: Float, private val gm: Boolean, private val toAndroidAuto: () -> Unit) : FrameLayout(context) {
     private val s = Settings(context)
     private val eq = Equalizer.music
-    private val bands = EqView(context, k, gm) { g -> eq.gains = g; save(CUSTOM) }
+    private val bands = EqView(context, k, gm, canAdjust = { !locked() }) { g -> if (!locked()) { eq.gains = g; save(CUSTOM) } }
     private val presetViews = mutableMapOf<String, View>()
-    private val powerClick = { eq.enabled = !eq.enabled; s.eqEnabled = eq.enabled; refresh() }
-    private val adjustClick = { if (!driving()) { s.eqAdjust = !s.eqAdjust; refresh() } }
+    private val powerClick = { if (!locked()) { eq.enabled = !eq.enabled; s.eqEnabled = eq.enabled; refresh() } }
+    private val adjustClick = { if (!locked()) { s.eqAdjust = !s.eqAdjust; refresh() } }
     private val power: View = if (gm) Gm.item(context, k, Gm.Icon.POWER, "EQ On", 40f, 92, powerClick) else icon(SettingsPanel.Glyph.EQ, onClick = powerClick)
     private val adjust: View = if (gm) Gm.item(context, k, Gm.Icon.PENCIL, "Adjust", 40f, 92, adjustClick) else icon(SettingsPanel.Glyph.EDIT, onClick = adjustClick)
     // Sierra: the lights' colours, one tap to the next (Classic, Rainbow, Red, Ice); a white light on top shows which.
     private val colors = StepButton(context, k, COLORS.size).apply {
         Lamp.style(this, k, 18 * k)
-        setOnClickListener { if (!driving()) { s.eqColors = (s.eqColors + 1) % COLORS.size; bands.colors = s.eqColors; refresh() } }
+        setOnClickListener { if (!locked()) { s.eqColors = (s.eqColors + 1) % COLORS.size; bands.colors = s.eqColors; refresh() } }
     }
     // Sierra: the crossover. Each tap cuts the bass below the next step (Equalizer.CUTS), then off; its red lamp is on while it cuts.
     private val crossover = StepButton(context, k, Equalizer.CUTS.size - 1).apply {
         Lamp.style(this, k, 18 * k, momentary = false)
         setOnClickListener {
-            s.eqCut = Equalizer.CUTS[(Equalizer.CUTS.indexOf(eq.cutHz) + 1) % Equalizer.CUTS.size]; eq.cutHz = s.eqCut; hear()
+            if (!locked()) { s.eqCut = Equalizer.CUTS[(Equalizer.CUTS.indexOf(eq.cutHz) + 1) % Equalizer.CUTS.size]; eq.cutHz = s.eqCut; hear() }
         }
         // Press and hold: straight to off.
-        setOnLongClickListener { s.eqCut = 0; eq.cutHz = 0; performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); refresh(); true }
+        setOnLongClickListener {
+            if (locked()) false else { s.eqCut = 0; eq.cutHz = 0; performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); refresh(); true }
+        }
     }
     // Sierra: mono bass on/off.
     private val mono = StepButton(context, k, 0).apply {
         label = "Mono"; sub = "bass"
         Lamp.style(this, k, 18 * k, momentary = false)
-        setOnClickListener { s.eqMono = !eq.monoBass; eq.monoBass = s.eqMono; hear() }
+        setOnClickListener { if (!locked()) { s.eqMono = !eq.monoBass; eq.monoBass = s.eqMono; hear() } }
     }
     // Sierra: Even volume on/off. Works with the EQ on or off, so it doesn't switch the EQ on.
     private val even = StepButton(context, k, 0).apply {
         label = "Even"; sub = "volume"
         Lamp.style(this, k, 18 * k, momentary = false)
-        setOnClickListener { s.eqLevel = !eq.level; eq.level = s.eqLevel; refresh() }
+        setOnClickListener { if (!locked()) { s.eqLevel = !eq.level; eq.level = s.eqLevel; refresh() } }
     }
     private val aa: View = if (gm) Gm.item(context, k, Gm.Icon.AA, "Android Auto", 40f, 92) { toAndroidAuto() } else icon(SettingsPanel.Glyph.AA) { toAndroidAuto() }  // Sierra: its red lamp is on while Android Auto is connected
     private val hint = text(26f, MUTED)
@@ -64,13 +67,14 @@ class EqPanel(context: Context, private val k: Float, private val gm: Boolean, p
         else Lamp.button(context, k, "Custom $n", 27f, 18f, momentary = false) { load(n) }.apply { minWidth = 0; setPadding(0, 0, 0, px(6)); (background as LampDrawable).strip = false })
             .apply {
                 // Silverado: press and hold saves. Sierra: hold [HOLD_MS] while the top lights fill left to right (below);
-                // a long click still saves for TalkBack. Driving: load only, no saving.
-                setOnLongClickListener { if (driving() || (!gm && !talkBack())) false else { store(n, this); true } }
+                // a long click still saves for TalkBack. When speed-locked: load only, no saving.
+                setOnLongClickListener { if (locked() || (!gm && !talkBack())) false else { store(n, this); true } }
                 (background as? LampDrawable)?.touch = { e -> holdTouch(n, this, e) }
             }
     }
     /** Sierra: the Custom being held to save (0 none) and when the hold began; while set, [pulse] leaves its lights alone. */
     private var holding = 0
+    private var shownLocked: Boolean? = null
     private var holdFrom = 0L
     /** The top lights all lit, in the visualizer's colours, from the last [pulse]: what a hold fills and a save blinks. */
     private var fullRow = IntArray(LIGHTS) { LampDrawable.TOP_OFF }
@@ -81,11 +85,12 @@ class EqPanel(context: Context, private val k: Float, private val gm: Boolean, p
     private fun holdTouch(n: Int, button: View, e: MotionEvent) {
         val d = button.background as LampDrawable
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> if (!driving() && !talkBack()) {
+            MotionEvent.ACTION_DOWN -> if (!locked() && !talkBack()) {
                 holding = n; holdFrom = android.os.SystemClock.uptimeMillis()
                 val fill = object : Runnable {
                     override fun run() {
                         if (holding != n) return
+                        if (locked()) { holding = 0; return }
                         val f = (android.os.SystemClock.uptimeMillis() - holdFrom) / HOLD_MS.toFloat()
                         val count = (f * LIGHTS).toInt()
                         d.top = IntArray(LIGHTS) { j -> if (j < count) fullRow[j] else LampDrawable.TOP_OFF }
@@ -173,8 +178,8 @@ class EqPanel(context: Context, private val k: Float, private val gm: Boolean, p
                     addView(text(26f, MUTED).apply { text = "SOUND"; letterSpacing = 0.25f })
                     addView(text(64f, light = true).apply { text = "Equalizer" })
                 }, LinearLayout.LayoutParams(0, -2, 1f))
-                // Android Auto (nearest the driver), EQ on/off, the pencil (shows or hides the fader caps in Park; while
-                // driving they're always hidden), light colours, the crossover, mono bass, even volume, then the gear back to settings.
+                // Android Auto (nearest the driver), EQ on/off, pencil, colours, crossover, mono bass,
+                // even volume, then the gear back to settings. Full editing follows the 0 / 35 mph latch.
                 addView(aa, LinearLayout.LayoutParams(px(220), px(110)).apply { marginEnd = px(22) })  // wider than the rest: an easier target while driving
                 addView(power, LinearLayout.LayoutParams(px(150), px(110)))
                 addView(adjust, LinearLayout.LayoutParams(px(150), px(110)).apply { marginStart = px(22) })
@@ -235,6 +240,7 @@ class EqPanel(context: Context, private val k: Float, private val gm: Boolean, p
 
     /** Press and hold: saves the curve you hear now, and says so with a buzz, a chime and the slot's light blinking. */
     private fun store(n: Int, button: View) {
+        if (locked()) return
         s.setEqSlot(n, Equalizer.encode(eq.gains)); save("Custom $n")
         button.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
         runCatching {  // a short two-note "done"; a busy audio stream just means no chime
@@ -248,10 +254,15 @@ class EqPanel(context: Context, private val k: Float, private val gm: Boolean, p
         for (i in 1..6) postDelayed({ d.top = if (i % 2 == 0) fullRow else offRow; if (i == 6) holding = 0 }, i * 150L)
     }
 
-    private fun driving() = BridgeService.instance?.moving != false  // unknown counts as driving
+    private fun locked() = BridgeService.instance?.eqEditing != true  // unknown speed stays locked
 
-    /** Also called when the truck starts or stops moving. */
+    /** Speed changes can change EQ access without changing the truck's general driving restrictions. */
+    fun accessChanged() { if (locked() != shownLocked) refresh() }
+
     fun refresh() {
+        val lock = locked()
+        shownLocked = lock
+        if (lock) holding = 0
         val current = s.eqPreset
         presetViews.forEach { (name, v) -> Lamp.lit(v, name == current, lamp = false) }
         slots.forEachIndexed { i, b ->
@@ -259,7 +270,8 @@ class EqPanel(context: Context, private val k: Float, private val gm: Boolean, p
             Lamp.lit(b, current == "Custom $n", lamp = false)
             if (b is Gm.Item) { b.sub.text = if (empty) "Empty" else "Saved"; b.sub.visibility = VISIBLE }
             else (b as TextView).setTextColor(if (empty) MUTED else WHITE)
-            b.contentDescription = "Custom $n, " + if (empty) "empty (flat). Press and hold to save the current curve here." else "saved. Press and hold to save the current curve here instead."
+            b.contentDescription = "Custom $n, ${if (empty) "empty (flat)" else "saved"}. " +
+                if (lock) "Tap to load. Stop for saving." else "Tap to load; press and hold to save the current curve here."
         }
         colors.lit = s.eqColors % COLORS.size; colors.label = COLORS[colors.lit]; colors.contentDescription = "Light colours: ${colors.label}. Tap for the next."
         val cut = eq.cutHz
@@ -273,16 +285,16 @@ class EqPanel(context: Context, private val k: Float, private val gm: Boolean, p
         ((aa as? FrameLayout)?.getChildAt(0) as? SettingsPanel.GlyphView)?.running = running
         if (!gm) Lamp.lit(aa, running)
         aa.contentDescription = "Android Auto, ${if (running) "running" else "not connected"}"
-        val shown = s.eqAdjust && !driving()
-        Lamp.lit(adjust, shown); adjust.alpha = if (driving()) 0.4f else 1f
-        adjust.isEnabled = !driving()  // while driving: no press spring, no click sound, nothing happens (a disabled view gets no touches)
-        adjust.contentDescription = if (driving()) "Edit bands, parked only" else "Edit bands, ${if (shown) "shown" else "hidden"}"
-        // Every car while driving: only the presets, Custom 1–3 (load, not save) and Android Auto answer a tap.
-        val lock = driving()
-        listOf(colors, power, crossover, mono, even, back).forEach { it.isEnabled = !lock; it.alpha = if (lock) 0.4f else 1f }
+        val shown = s.eqAdjust && !lock
+        Lamp.lit(adjust, shown); adjust.alpha = if (lock) 0.4f else 1f
+        adjust.isEnabled = !lock
+        adjust.contentDescription = if (lock) "Edit bands. Stop at 0 miles per hour to unlock." else "Edit bands, ${if (shown) "shown" else "hidden"}"
+        // Locked: presets and saved Custom loads stay available; editing does not alter the active sound.
+        listOf(colors, power, crossover, mono, even).forEach { it.isEnabled = !lock; it.alpha = if (lock) 0.4f else 1f }
+        back.isEnabled = BridgeService.instance?.moving == false  // other Settings still require Park
+        back.alpha = if (back.isEnabled) 1f else 0.4f
         hint.text = when {
-            lock -> "Driving: presets and Custom only. Park the truck for the rest."
-            driving() -> "Park the truck to adjust the bands."
+            lock -> "Presets and Custom only. Stop at 0 mph for full EQ controls."
             !shown -> "Tap the pencil to show the bands."
             else -> "Drag a band up or down. Changes music only; for the cleanest sound, keep the truck's own Bass, Mid and Treble centered."
         }
@@ -362,7 +374,9 @@ class EqPanel(context: Context, private val k: Float, private val gm: Boolean, p
     }
 
     /** All 10 bands in one view: grid, LED lights, a fader cap per band and dB values; drag to set. */
-    private class EqView(c: Context, private val k: Float, private val gm: Boolean, private val onChange: (FloatArray) -> Unit) : View(c) {
+    private class EqView(c: Context, private val k: Float, private val gm: Boolean, private val canAdjust: () -> Boolean, private val onChange: (FloatArray) -> Unit) : View(c) {
+        /** One colour per column, made once instead of for every light of every frame. */
+        private val rainbow = IntArray(Equalizer.BANDS.size) { android.graphics.Color.HSVToColor(floatArrayOf(270f * it / (Equalizer.BANDS.size - 1), 0.85f, 1f)) }
         var gains = FloatArray(Equalizer.BANDS.size)
             set(v) { field = v; invalidate() }
         var dim = false
@@ -542,7 +556,7 @@ class EqPanel(context: Context, private val k: Float, private val gm: Boolean, p
 
         /** Light [n] (0 at the bottom) of column [i] in the chosen colours. */
         private fun color(i: Int, n: Int): Int = when (colors) {
-            1 -> android.graphics.Color.HSVToColor(floatArrayOf(270f * i / (gains.size - 1), 0.85f, 1f))  // bass red to treble violet
+            1 -> rainbow[i]  // bass red to treble violet
             2 -> LED_RED
             3 -> LED_ICE
             // 10 green, 5 yellow, 3 red (the owner's split). Sierra only: the Silverado draws its own glow (drawGm).
@@ -582,8 +596,8 @@ class EqPanel(context: Context, private val k: Float, private val gm: Boolean, p
 
         @SuppressLint("ClickableViewAccessibility")  // a drag surface; each band is also described for TalkBack
         override fun onTouchEvent(e: MotionEvent): Boolean {
-            if (!adjust) return false
-            if (e.actionMasked !in setOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP)) return true
+            if (!adjust || !canAdjust()) { parent?.requestDisallowInterceptTouchEvent(false); return false }
+            when (e.actionMasked) { MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {} else -> return true }
             val i = (((e.x - left) / (right - left)) * gains.size).toInt().coerceIn(0, gains.size - 1)
             val db = (Equalizer.MAX_DB - (e.y - top) / (bottom - top) * 2 * Equalizer.MAX_DB).coerceIn(-Equalizer.MAX_DB, Equalizer.MAX_DB)
             val snapped = (db * 2).roundToInt() / 2f  // half-dB steps

@@ -4,6 +4,9 @@ What changed in each AutoBridge version since the project went public (November 
 The truck app comes from the Play Store test. The phone app is on the [Releases](https://github.com/vlad8110/AutoBridge/releases) page; this link always downloads the newest one: https://github.com/vlad8110/AutoBridge/releases/latest/download/AutoBridge-Phone.apk
 
 ## Unreleased
+- After sleep, discard cached vehicle readings, keep static units/capacity, and request fresh properties off the main thread. Unavailable readings stay unknown instead of feeding stale values into the display and energy recorder. Saved pairings and hotspot details are untouched.
+- Force Close matches Dev: one tap closes AutoBridge and Android Auto without a confirmation. Existing pairing codes and saved hotspot details are kept for the next connection.
+- EQ editing matches Dev: unlock at a complete stop, remain unlocked through 35 mph, and lock above 35 mph or when speed is unknown. Slowing down alone does not unlock it. Presets and saved Custom loads remain available while locked; other Settings still require Park. Access changes keep the current sound, pairings and connections.
 - Hidden pairing codes now match Dev: the last 4 characters stay visible, with dashes preserved. A parked tap still reveals the existing full code for 3 minutes; saved pairings and hotspot details are unchanged.
 - Weather uses the newer Dev layout: days and Close along the bottom, units under the date, larger details and radar, and a smooth hourly temperature curve with labels and glow.
 - Drive analysis pages through saved drives three at a time with Newer/Older; completed drives under 0.1 mile are hidden from the list without deleting their recordings. Close is on the left.

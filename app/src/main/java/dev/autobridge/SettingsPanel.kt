@@ -111,7 +111,7 @@ class SettingsPanel(
                 addView(small("Edit") { editWifi() }, LinearLayout.LayoutParams(-2, px(96)).apply { marginStart = px(16) })
                 addView(small("Forget") { confirmForget() }, LinearLayout.LayoutParams(-2, px(96)).apply { marginStart = px(16) })
                 // Not a hotspot action: set apart, and named for what it does (stops AutoBridge until it's opened again).
-                addView(small("Force close") { confirmExit() }.apply { contentDescription = "Force close AutoBridge and Android Auto until you open it again" },
+                addView(small("Force close") { onExit() }.apply { contentDescription = "Force close AutoBridge and Android Auto until you open it again" },
                     LinearLayout.LayoutParams(-2, px(96)).apply { marginStart = px(40) })
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(14) })
             addView(View(context).apply { setBackgroundColor(0xFF2A2D31.toInt()) }, LinearLayout.LayoutParams(-1, px(2)).apply { topMargin = px(18) })
@@ -259,7 +259,7 @@ class SettingsPanel(
                     VoiceAssistant.picker(context)?.let { runCatching { context.startActivity(it) } } ?: toast("This truck has no assistant setting")
                 },
                 Gm.item(context, k, Gm.Icon.LOG, "Send Log", 40f, 92) { sendLog() },
-                Gm.item(context, k, Gm.Icon.POWER, "Force Close", 40f, 92) { confirmExit() }.apply {
+                Gm.item(context, k, Gm.Icon.POWER, "Force Close", 40f, 92) { onExit() }.apply {
                     contentDescription = "Force close AutoBridge and Android Auto until you open it again"
                 },
             )))
@@ -304,7 +304,7 @@ class SettingsPanel(
     /** The page closed (the start screen underneath starts drawing again). */
     var onClosed = {}
 
-    /** Every car: settings are for parked only, so driving gets just the EQ's presets; unknown counts as driving. */
+    /** Other settings require Park; the EQ has its own speed-based editing rule. */
     private fun locked() = BridgeService.instance?.moving != false  // the look (silverado) never decides this
 
     fun open() {
@@ -326,10 +326,11 @@ class SettingsPanel(
     fun showTruck(t: Truck) {
         if (visibility != VISIBLE) return
         batteryPanel.show(t)
+        eqPanel.accessChanged()
     }
 
     /** True if the page was open (so Back closes it instead of leaving AutoBridge). */
-    /** The truck started or stopped moving: the EQ hides its knobs while driving. Sierra: driving off closes the settings page (an open EQ stays, presets only),
+    /** The truck's general restrictions changed. Driving off closes Settings; an open EQ keeps its own speed-based access,
      *  without the restart a shape change needs (that waits for the next close, or the next connection). */
     fun movingChanged() {
         eqPanel.refresh()
@@ -337,7 +338,7 @@ class SettingsPanel(
         if (locked()) { pairing.removeCallbacks(hideCode); hideCode.run() }  // driving off hides a shown code
         // A parked-only reminder: put away while driving, back at the next stop until Got it.
         driverMapBox?.let { if (locked()) it.hide() else it.show() }
-        if (locked() && visibility == VISIBLE && eqPanel.visibility != VISIBLE) { visibility = GONE; onClosed() }  // the EQ stays, presets only
+        if (locked() && visibility == VISIBLE && eqPanel.visibility != VISIBLE) { visibility = GONE; onClosed() }  // the EQ keeps its own speed-based access
     }
 
     /** Driver map's "hold End Call" reminder until Got it, kept so driving off can put it away. */
@@ -425,11 +426,6 @@ class SettingsPanel(
         val name = s.ssid.ifEmpty { return toast("No hotspot details to forget") }
         forgetDialog = TruckDialog.show(context, "Forget $name?", "Android Auto stops connecting until the phone sends the details again, or you type them in Edit.",
             ok = "Forget", width = 1100) { s.forget(); refresh(); toast("Forgot $name"); true }
-    }
-
-    /** Stops AutoBridge and Android Auto until it's opened again: asks first, a stray tap mustn't end navigation. */
-    private fun confirmExit() {
-        forgetDialog = TruckDialog.show(context, "Close AutoBridge?", "Android Auto stops until you open AutoBridge again.", ok = "Close", width = 1100) { onExit(); true }
     }
 
     // ---- building blocks, in the truck's boxy style ----

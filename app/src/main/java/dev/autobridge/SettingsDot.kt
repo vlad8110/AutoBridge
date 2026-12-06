@@ -31,12 +31,12 @@ class SettingsDot(c: Context, k: Float, private val onOpen: () -> Unit, private 
         moving()
     }
 
-    /** Every car: while driving it's the EQ's icon, since a tap then opens only the EQ (presets only). */
+    /** Every car: while driving it opens the EQ, whose editing access follows its own speed rule. */
     fun moving() {
         val driving = BridgeService.instance?.moving != false  // unknown counts as driving
         gear.visibility = if (driving) GONE else VISIBLE
         eq.visibility = if (driving) VISIBLE else GONE
-        contentDescription = if (driving) "Equalizer presets" else "AutoBridge settings"
+        contentDescription = if (driving) "Equalizer" else "AutoBridge settings"
     }
 
     /** Puts the gear where it was left, once the screen has a size. */

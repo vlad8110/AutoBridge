@@ -24,6 +24,8 @@ data class Truck(
     val outsideC: Float? = null,        // the truck's exterior temperature, always Celsius in the vehicle API
     val fahrenheit: Boolean? = null,    // independent of the truck's distance unit
 ) {
+    /** A wake is not a new reading. Keep only static units/capacity until the car is queried again. */
+    fun afterSleep() = Truck(capacityWh = capacityWh, miles = miles, fahrenheit = fahrenheit)
     /** Charging when the truck says so, or when plugged in with power flowing into the battery. */
     val charging get() = chargeState == 1 || (portConnected == true && (rateMw ?: 0f) < 0f)
 
