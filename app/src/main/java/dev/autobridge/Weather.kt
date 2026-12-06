@@ -72,8 +72,11 @@ object Weather {
     fun temp(c: Double, fahrenheit: Boolean) = (if (fahrenheit) c * 9 / 5 + 32 else c).roundToInt()
 
     /** The Silverado driver display's 5 days. */
-    fun days(fahrenheit: Boolean): List<Day> = upcoming(forecast).take(5).mapIndexed { i, d ->
-        Day(if (i == 0) "Today" else d.date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale.US), icon(d.code), temp(d.high, fahrenheit), temp(d.low, fahrenheit))
+    fun days(fahrenheit: Boolean): List<Day> {
+        val today = LocalDate.now()
+        return upcoming(forecast, today).filter { it.high.isFinite() && it.low.isFinite() }.take(5).map { d ->
+            Day(if (d.date == today) "Today" else d.date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale.US), icon(d.code), temp(d.high, fahrenheit), temp(d.low, fahrenheit))
+        }
     }
 
     /** Right now: the current reading, or this hour's forecast when that reading is over an hour old (no signal). */
@@ -83,11 +86,11 @@ object Weather {
     /** The driver display's next 5 hours: Now, then the next 4 hours ("5 PM", or "17:00" with [h24]). */
     fun hours(fahrenheit: Boolean, h24: Boolean, at: LocalDateTime = LocalDateTime.now(), f: Forecast? = forecast): List<Hour> {
         f ?: return emptyList()
-        val now = current(f, at)
+        val now = current(f, at).let { if (it.temp.isFinite()) it else f.now }
         val pop = f.hours.lastOrNull { !it.time.isAfter(at) }?.pop ?: 0  // the current reading has no rain chance; this hour's does
-        val next = f.hours.filter { it.time.isAfter(at) }.take(4)
+        val next = f.hours.filter { it.time.isAfter(at) && it.temp.isFinite() }.take(4)  // a gap in the forecast is skipped, not rounded
         val fmt = java.time.format.DateTimeFormatter.ofPattern(if (h24) "H:mm" else "h a", Locale.US)
-        return listOf(Hour("Now", icon(now.code, now.day), temp(now.temp, fahrenheit), pop)) +
+        return listOfNotNull(now.takeIf { it.temp.isFinite() }?.let { Hour("Now", icon(it.code, it.day), temp(it.temp, fahrenheit), pop) }) +
             next.map { Hour(it.time.format(fmt), icon(it.code, it.day), temp(it.temp, fahrenheit), it.pop) }
     }
 
