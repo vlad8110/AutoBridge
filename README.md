@@ -100,8 +100,9 @@ Android Auto talks to the relay on its own phone, and the truck connects out to 
 
 - **The gear** floating over Android Auto: tap it to open Settings; drag it anywhere, and it stays
   there.
-- **While driving** the gear turns into an equalizer icon and opens only the equalizer presets.
-  Everything else waits until you park.
+- **While driving** the gear turns into an equalizer icon. Full EQ editing unlocks at a complete
+  stop and stays unlocked through 35 mph. Above 35 mph, or with unknown speed, only presets and
+  saved Custom loads remain available until the next stop. Other Settings still require Park.
 - On the **start screen** (before Android Auto connects): the Settings button at the top.
 - On the **Sierra truck bar**: tap the trip gauge, or the charge door while it shows.
 
@@ -111,7 +112,7 @@ Tap **Android Auto** (or use the back gesture) to go back.
 
 - **Equalizer** and **Android Auto** at the top left.
 - **Truck hotspot:** **Test** checks the saved details against the phone's, **Edit** changes them,
-  **Forget** clears them. **Force close** (asks first) stops AutoBridge until you open it again.
+  **Forget** clears them. **Force close** stops AutoBridge and Android Auto immediately, without confirmation, until you open it again. Saved pairings and hotspot details are kept.
 - **Truck app / Phone app** versions, with **right pair ✓** or what to update.
 - **Pairing code** (tap in Park to show it for 3 minutes) and **New code**, which locks out a lost or sold phone
   (type the new code into AutoBridge Phone afterwards).

@@ -75,8 +75,15 @@ class BridgeService : Service() {
     }
 
     private val main = Handler(Looper.getMainLooper())
+    private var lastEqTick = 0L
+    /** After a sleep, the old stop must not leave editing unlocked before a fresh speed reading. */
+    private fun checkEqWake(now: Long = android.os.SystemClock.elapsedRealtime()) {
+        if (lastEqTick != 0L && now - lastEqTick > EnergyHistory.MAX_GAP_MS) eqAccess.update(null)
+        lastEqTick = now
+    }
     private val energyTick = object : Runnable {
         override fun run() {
+            checkEqWake()
             EnergyReports.record(truck)
             onTruck?.invoke(truck)
             main.postDelayed(this, 1000)
@@ -102,6 +109,9 @@ class BridgeService : Service() {
     /** True while the truck requires distraction-optimized screens. Starts true: if the car service never answers, stay locked. */
     @Volatile var moving = true
         private set
+    private val eqAccess = EqAccess()
+    /** Full EQ editing follows actual speed; the rest of Settings still uses Park restrictions. */
+    val eqEditing get() = eqAccess.unlocked
     @Volatile private var truck = Truck()
     @Volatile private var phoneIp: String? = null
     private var lastAutoLog = 0L
@@ -773,12 +783,24 @@ class BridgeService : Service() {
 
     /** Battery, range, speed, gear and parking brake. Whatever the truck refuses simply stays unknown. */
     private fun watchTruck(props: CarPropertyManager) {
+        fun missingSpeed() {
+            eqAccess.update(null)
+            lastSpeedNs = 0L
+            truck = truck.copy(speedMs = null); latestTruck = truck
+            val t = truck
+            main.post { onTruck?.invoke(t) }
+        }
         val callback = object : CarPropertyManager.CarPropertyEventCallback {
             override fun onChangeEvent(v: CarPropertyValue<*>) {
-                if (v.status != CarPropertyValue.STATUS_AVAILABLE) return
+                checkEqWake()
+                if (v.status != CarPropertyValue.STATUS_AVAILABLE) {
+                    if (v.propertyId == VehiclePropertyIds.PERF_VEHICLE_SPEED) missingSpeed()
+                    return
+                }
                 val x = v.value
                 truck = when (v.propertyId) {
                     VehiclePropertyIds.PERF_VEHICLE_SPEED -> (x as? Float)?.let(Math::abs).also { ms ->
+                        eqAccess.update(ms)
                         // Distance from speed x time since the last reading (gaps over 5 s, e.g. asleep, count as nothing).
                         val dt = (v.timestamp - lastSpeedNs) / 1e9f
                         val prev = truck.speedMs
@@ -830,7 +852,9 @@ class BridgeService : Service() {
                 val t = truck
                 main.post { onTruck?.invoke(t) }
             }
-            override fun onErrorEvent(propertyId: Int, zone: Int) {}
+            override fun onErrorEvent(propertyId: Int, zone: Int) {
+                if (propertyId == VehiclePropertyIds.PERF_VEHICLE_SPEED) missingSpeed()
+            }
         }
         // The truck's own distance unit; read once, it only changes in the truck's settings.
         runCatching { truck = truck.copy(miles = props.getProperty<Int>(VehiclePropertyIds.DISTANCE_DISPLAY_UNITS, 0).value == 0x24) }
