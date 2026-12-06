@@ -12,6 +12,7 @@ import kotlin.math.roundToInt
 object Guide {
     private const val SETUP = "1. Install AutoBridge Phone on your Android phone (from the AutoBridge GitHub page) and open it.\n" +
         "2. Pair the phone with the truck over Bluetooth, turn on the truck's Wi-Fi hotspot and connect the phone to it.\n" +
+        "   IMPORTANT: in the truck's Bluetooth settings for your phone, turn Media audio OFF (keep Calls on). With it on, music keeps pausing or goes silent.\n" +
         "3. In AutoBridge Phone, save the hotspot password and type the pairing code from the truck's AutoBridge Settings.\n" +
         "4. From then on Android Auto starts by itself when you get in. If it doesn't, the start screen says why and offers Retry."
     private const val FEATURES = "Android Auto: full screen, wireless, through your phone's hotspot.\n" +
