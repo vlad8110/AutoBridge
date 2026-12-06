@@ -78,16 +78,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             onRetry = { BridgeService.instance?.retry() ?: show("AutoBridge isn't running yet") })
         panel.covered = { settingsPanel.visibility == View.VISIBLE }
         settingsPanel.onClosed = { panel.uncovered() }
-        // Sierra: the EQ stops at the truck bar's top, so the bar stays live under it (the settings page still covers it).
-        settingsPanel.onEq = { open ->
-            (settingsPanel.layoutParams as FrameLayout.LayoutParams).bottomMargin = if (open && truckBar.visibility == View.VISIBLE) truckBar.height else 0
-            settingsPanel.requestLayout()
-        }
+        // Sierra: Settings and EQ both stop above the live truck bar.
+        truckBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitSettings() }
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(surface, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
             addView(panel, FrameLayout.LayoutParams(-1, -1))
-            dot = SettingsDot(context, if (Settings.silverado(context)) TruckDialog.dialogScale(context) else TruckDialog.scale(context), onOpen = { settingsPanel.open() }, onHold = { settingsPanel.openEq() })
+            dot = SettingsDot(context, if (Settings.silverado(context)) TruckDialog.dialogScale(context) else TruckDialog.scale(context), onOpen = { settingsPanel.open() })
             addView(dot)
             addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
                 if (settled()) Settings(context).apply { viewW = r - l; viewH = b - t; edgeLaidOut = true }  // used for the next session
@@ -233,7 +230,14 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     /** Shows or hides the bar per the setting; only between connections, so Android Auto's shape stays right. */
-    private fun applyBar() { truckBar.visibility = if (Settings(this).barEnabled) View.VISIBLE else View.GONE; showDot() }
+    private fun applyBar() { truckBar.visibility = if (Settings(this).barEnabled) View.VISIBLE else View.GONE; showDot(); fitSettings() }
+
+    /** Settings end above the truck bar while it shows (Sierra); the Silverado look keeps them full screen. */
+    private fun fitSettings() {
+        val lp = settingsPanel.layoutParams as? FrameLayout.LayoutParams ?: return
+        val m = if (truckBar.visibility == View.VISIBLE && !Settings.silverado(this)) truckBar.height else 0
+        if (lp.bottomMargin != m) { lp.bottomMargin = m; settingsPanel.requestLayout() }
+    }
 
     /** Whenever Android Auto is on screen, whatever the bars: settings are one tap away without a restart. */
     private fun showDot() { dot.visibility = if (BridgeService.instance?.video != null) View.VISIBLE else View.GONE }
@@ -436,7 +440,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 !Wireless.MAC.matches(mac) ->
                     problem("${12 - mac.count { it != ':' }} more to go: a BSSID has 12 numbers and letters.")
                 else -> {
-                    s.ssid = ssid.text.toString(); s.password = pass.text.toString(); s.bssid = mac
+                    s.setWifi(ssid.text.toString().trim(), pass.text.toString(), mac)
                     show("Saved. Waiting for phone…"); settingsPanel.refresh(); true
                 }
             }

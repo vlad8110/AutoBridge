@@ -270,3 +270,9 @@ at your own risk.
 
 The truck app uses the [Montserrat](https://github.com/JulietaUla/Montserrat) font, copyright 2011
 The Montserrat Project Authors, under the [SIL Open Font License 1.1](https://openfontlicense.org).
+
+### Revoke a lost or sold phone
+
+open AutoBridge Settings in **Park** and tap **New code** beside the pairing code. Confirm only when you want to replace this truck’s code: the current Android Auto connection ends and every phone for this truck needs the replacement entered in AutoBridge Phone. Tap the pairing code in Park to show it for three minutes.
+
+Cancel, leaving Park, or leaving the app keeps the existing code. Updating or opening Settings never replaces it. Saved hotspot details and pairings for other trucks stay intact. Until you choose New code, older 12-character codes keep working.

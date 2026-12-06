@@ -100,7 +100,7 @@ class DriverCard(c: Context) : LinearLayout(c) {
     private val arrive = label(Fonts.MEDIUM, WHITE).apply { gravity = Gravity.END }
     private val topRow = LinearLayout(c)
     private val tick = object : Runnable {
-        override fun run() { refresh(); postDelayed(this, 1000) }
+        override fun run() { if (windowVisibility == VISIBLE) refresh(); postDelayed(this, 1000) }
     }
 
     init {

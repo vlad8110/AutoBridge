@@ -48,7 +48,7 @@ data class WifiDetails(val ssid: String, val bssid: String, val frequencyMhz: In
             val room = message?.let { ((1024 - it.toByteArray(Charsets.UTF_8).size) / 69).coerceAtLeast(0) } ?: MAX_CODES
             return selected.take(room)
         }
-        fun addPairCode(context: android.content.Context, code: String) {
+        @Synchronized fun addPairCode(context: android.content.Context, code: String) {
             val codes = withCode(pairCodes(context), code)
             pairing(context).edit().clear().putString("codes", codes.joinToString("\n")).apply()
         }

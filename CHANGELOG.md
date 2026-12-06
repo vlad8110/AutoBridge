@@ -4,6 +4,10 @@ What changed in each AutoBridge version since the project went public (November 
 The truck app comes from the Play Store test. The phone app is on the [Releases](https://github.com/vlad8110/AutoBridge/releases) page; this link always downloads the newest one: https://github.com/vlad8110/AutoBridge/releases/latest/download/AutoBridge-Phone.apk
 
 ## Unreleased
+- Restore New code with a Park-only confirmation. Only confirming replaces this truck’s code, ends its current connection and requires phones to enter the new code. Cancel and normal updates preserve the code; saved hotspot details and other trucks stay intact.
+- Match Dev’s parked hold-to-move Settings button, monotonic weather refresh timer, clean EQ filter restart, serialized pairing-code additions, atomic hotspot saves and hidden driver-display refresh pause. Existing pairing codes, saved hotspot keys and older connection compatibility are retained.
+- Sierra Settings and EQ both end above the truck bar when it is visible, keeping its readings and controls live. The page fills the space when the bar is hidden; Silverado/Cadillac layouts keep their existing behavior.
+- Wake refresh results and errors cannot overwrite newer live sensor updates. Older refresh batches and results arriving after shutdown are ignored; saved pairings, hotspot details and connections are unchanged.
 - After sleep, discard cached vehicle readings, keep static units/capacity, and request fresh properties off the main thread. Unavailable readings stay unknown instead of feeding stale values into the display and energy recorder. Saved pairings and hotspot details are untouched.
 - Force Close matches Dev: one tap closes AutoBridge and Android Auto without a confirmation. Existing pairing codes and saved hotspot details are kept for the next connection.
 - EQ editing matches Dev: unlock at a complete stop, remain unlocked through 35 mph, and lock above 35 mph or when speed is unknown. Slowing down alone does not unlock it. Presets and saved Custom loads remain available while locked; other Settings still require Park. Access changes keep the current sound, pairings and connections.

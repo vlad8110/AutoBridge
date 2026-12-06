@@ -224,14 +224,14 @@ class PairingControlsTest {
         }
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(oldCode, pairing.text.toString())
-        assertFalse(allText(panel).any { it.equals("New code", ignoreCase = true) })
+        assertTrue(allText(panel).any { it.equals("New code", ignoreCase = true) })
         assertSavedPairingUnchanged()
     }
 
-    @Test fun sierraLayoutRevealsWithOneShortTouchAndHasNoNewCodeButton() = tapThroughPanel()
+    @Test fun sierraLayoutRevealsWithOneShortTouchAndHasNewCodeButton() = tapThroughPanel()
 
     @Test @Config(qualifiers = "w2400dp-h900dp-land-mdpi")
-    fun chevroletAndCadillacLayoutsRevealWithOneShortTouchAndHaveNoNewCodeButton() {
+    fun chevroletAndCadillacLayoutsRevealWithOneShortTouchAndHaveNewCodeButton() {
         for (make in listOf("Chevrolet", "Cadillac")) {
             Settings(activity.get()).make = make
             saved = activity.get().getSharedPreferences("autobridge", Context.MODE_PRIVATE).all.toMap()

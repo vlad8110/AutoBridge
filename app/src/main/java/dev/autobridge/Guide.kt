@@ -20,6 +20,7 @@ object Guide {
         "Energy reports: while parked, tap the center bar. Drives shows your last 3 drives (tap one to see its power, regen and speed in one graph); Charging shows the latest charge against the one before. Drag along the graph for the numbers; pinch to zoom in, and drag the strip below to move along. Keeps 30 drives and 3 charges. Recording may pause when the truck sleeps; gaps stay visible.\n" +
         "Equalizer: stop at 0 mph to unlock full controls; they stay unlocked through 35 mph, then lock until the next stop. Presets stay available. Other Settings require Park.\n" +
         "Settings: screen size, status bar, truck bar, Driver map, voice assistant, hotspot, and Send log to the phone.\n" +
+        "Pairing code: tap it in Park to show it for 3 minutes. New code asks before replacing this truck's code and ending its connection. Every phone for this truck then needs the new code. Cancel keeps the old code. Hotspot details and other trucks stay saved.\n" +
         "What's new: after each update, once, while parked."
     private const val AGREEMENT = "You use AutoBridge at your own risk. Keep your eyes on the road, obey the law, and change settings only " +
         "while parked. You alone are responsible for how you drive and for any accident, injury or damage while using it; " +
