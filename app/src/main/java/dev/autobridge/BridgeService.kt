@@ -543,8 +543,9 @@ class BridgeService : Service() {
         val s = surface
         val d = decoder ?: return
         if (s != null) d.attach(s) else d.detach()
-        // Asking for focus again makes the phone resend a key frame for the new decoder.
-        handle.takeIf { it != 0L }?.let { Native.videoFocus(it, s != null) }
+        // Asking for focus again makes the phone resend a key frame for the new decoder. It ignores a repeated
+        // "projected" (a screen first opened mid-session stayed black, 12/5), so say "native" first.
+        handle.takeIf { it != 0L }?.let { if (s != null) Native.videoFocus(it, false); Native.videoFocus(it, s != null) }
     }
 
     private fun driverSurfaceChanged() {

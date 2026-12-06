@@ -78,6 +78,10 @@ Android Auto talks to the relay on its own phone, and the truck connects out to 
 4. **Pair the phone with the truck over Bluetooth.** In the truck's Bluetooth settings for the
    phone, keep **Calls on** and turn **Media audio off**, or the truck's own Bluetooth player takes
    the speakers and Android Auto's music goes silent.
+
+   > ⚠️ **Turn Media audio off. This is the usual reason for "my music keeps pausing" or "no sound".**
+   > With Media audio on, the truck's Bluetooth player and AutoBridge both try to play, and they keep
+   > taking the speakers from each other.
 5. **Type the truck's pairing code into the phone.** It's in the truck's Settings, shown as dots;
    press and hold it in Park to see it (16 letters, like `K7QM-3XRP-9TWD-H4NC`). In AutoBridge Phone
    tap **Pairing code** and type it; the button gets a ✓. From then on the phone and truck only trust
@@ -185,7 +189,7 @@ The same settings in GM's look, all on one screen with nothing to scroll:
 | Stuck on the Phone app step | Open AutoBridge Phone once and check the phone joined the truck's hotspot. |
 | Settings says the phone app needs updating | Install the newest [AutoBridge-Phone.apk](https://github.com/vlad8110/AutoBridge/releases/latest/download/AutoBridge-Phone.apk). |
 | Phone's Wi-Fi dropped | Leave Bluetooth on. Once the Wi-Fi is back, AutoBridge notices within about 5 seconds and asks the phone to rejoin. |
-| Music plays but no sound | Truck Bluetooth settings for the phone: **Media audio off**. |
+| Music keeps pausing, or plays but no sound | Truck Bluetooth settings for the phone: **Media audio off**. This is the most common cause. |
 | Driver map doesn't appear | Hold End Call about 30 seconds while parked, once after turning it on. Then tap the range gauge. |
 | Black picture with HD picture on | It drops to 1080p by itself next time; or turn HD picture off. |
 | Anything else | Tap Send log, then [open an issue](https://github.com/vlad8110/AutoBridge/issues/new/choose) and attach the log. |

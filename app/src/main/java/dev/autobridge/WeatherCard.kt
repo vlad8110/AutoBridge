@@ -37,8 +37,9 @@ import kotlin.math.tan
 
 /**
  * The weather, full screen over everything (the truck bar too), opened by the temperature tile in any driving state
- * and closed with its Close button or Back. Seven days along the top; tapping one shows that day's
- * hours, details and rain or snow, over a radar map. Laid out on the 1006 x 986 mockup and scaled to the screen.
+ * and closed with its Close button (on the driver's side) or Back. Seven days along the top; tapping one shows that day's
+ * details beside a radar map with its rain or snow, and its hours across the bottom. Laid out on the 1006 x 986 mockup
+ * and scaled to the screen.
  */
 class WeatherCard(c: Context) : FrameLayout(c) {
     private val s = resources.displayMetrics.let { minOf(it.heightPixels / 986f, it.widthPixels / 1006f) }  // fits a portrait screen too; the Sierra's height decides
@@ -102,7 +103,7 @@ class WeatherCard(c: Context) : FrameLayout(c) {
     }
     private val hourTitle = text(20, BRIGHT, Fonts.MEDIUM)
     private val chart = HourChart()
-    private val hourCols = List(9) { Hour() }
+    private val hourCols = List(HOURS) { Hour() }
 
     private inner class Part {
         val head = text(11, MUTED); val label = text(15, BRIGHT); val amt = text(12, BLUE)
@@ -131,9 +132,9 @@ class WeatherCard(c: Context) : FrameLayout(c) {
             addView(alert, lp(-1, 44).apply { topMargin = px(12) })
             addView(LinearLayout(context).apply {
                 addView(left(), lp(330, -1))
-                addView(right(), weight(12))
+                addView(mapBox(), weight(12))
             }, lp(-1, 396).apply { topMargin = px(12) })
-            addView(mapBox(), weight(12, vertical = true))
+            addView(hourly(), weight(12, vertical = true))
         }, LayoutParams(-1, -1))
     }
 
@@ -144,17 +145,18 @@ class WeatherCard(c: Context) : FrameLayout(c) {
 
     private fun header() = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL
+        // Close on the left, the driver's side of the Sierra's screen.
+        addView(text(17, WHITE, Fonts.MEDIUM).apply {
+            text = "✕  Close"; gravity = Gravity.CENTER; setPadding(px(18), 0, px(18), 0); background = box(0x26C62828, 23, RED)
+            setOnClickListener { close() }
+        }, lp(-2, 46).apply { marginEnd = px(16) })
         addView(text(26, BRIGHT, Fonts.BOLD).apply { text = "Weather forecast" })
         addView(LinearLayout(context).apply {
             background = box(TILE, 24, EDGE2); val q = px(3); setPadding(q, q, q, q)
             addView(celsius, lp(52, 38)); addView(fahr, lp(52, 38))
         }, lp(-2, -2).apply { marginStart = px(16) })
         addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-        addView(place, lp(-2, -2).apply { marginEnd = px(16) })
-        addView(text(17, WHITE, Fonts.MEDIUM).apply {
-            text = "✕  Close"; gravity = Gravity.CENTER; setPadding(px(18), 0, px(18), 0); background = box(0x26C62828, 23, RED)
-            setOnClickListener { close() }
-        }, lp(-2, 46))
+        addView(place, lp(-2, -2))
     }
 
     private fun left() = LinearLayout(context).apply {
@@ -171,16 +173,22 @@ class WeatherCard(c: Context) : FrameLayout(c) {
         }, lp(-1, 190))
         for (row in 0..1) addView(LinearLayout(context).apply {
             for (k in 0..2) addView(LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = box(TILE, 12)
-                addView(tileLabels[row * 3 + k]); addView(tileValues[row * 3 + k], lp(-2, -2).apply { topMargin = px(6) })
+                // Label and value both centered across the whole tile, clear of its edges (the label sat on the left edge, 12/5).
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = box(TILE, 12); setPadding(px(6), 0, px(6), 0)
+                addView(tileLabels[row * 3 + k].apply { gravity = Gravity.CENTER }, lp(-1, -2))
+                addView(tileValues[row * 3 + k].apply {
+                    gravity = Gravity.CENTER
+                    setAutoSizeTextTypeUniformWithConfiguration(px(11), px(17), 1, TypedValue.COMPLEX_UNIT_PX)  // "30.09 inHg" fits
+                }, lp(-1, 22).apply { topMargin = px(6) })
             }, weight(if (k > 0) 8 else 0))
         }, weight(if (row == 0) 10 else 8, vertical = true))
     }
 
-    private fun right() = LinearLayout(context).apply {
+    /** The full width along the bottom: more hours, and a wider graph with each hour's sky behind it. */
+    private fun hourly() = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL; background = box(CARD, 18, EDGE); val p = px(14); setPadding(p, p, p, p)
         addView(hourTitle)
-        addView(chart.apply { background = box(0, 12, EDGE) }, lp(-1, 160).apply { topMargin = px(10) })
+        addView(chart.apply { background = box(0, 12, EDGE); clipToOutline = true }, lp(-1, 170).apply { topMargin = px(10) })
         addView(LinearLayout(context).apply {
             hourCols.forEachIndexed { i, h -> addView(h.view, weight(if (i > 0) 6 else 0)) }
         }, weight(10, vertical = true))
@@ -190,7 +198,7 @@ class WeatherCard(c: Context) : FrameLayout(c) {
         background = box(0xFF121417.toInt(), 18, EDGE); clipToOutline = true
         addView(map, LayoutParams(-1, -1))
         addView(text(11, MUTED).apply { text = "© OpenStreetMap contributors · Radar: RainViewer" },
-            LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(12), px(8)) })
+            LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(0, px(8), px(12), 0) })
         addView(LinearLayout(context).apply {
             background = box(0xEE0E1012.toInt(), 14, EDGE2); setPadding(px(16), px(14), px(16), px(14))
             addView(LinearLayout(context).apply {
@@ -211,7 +219,7 @@ class WeatherCard(c: Context) : FrameLayout(c) {
                     }, lp(-2, -2).apply { if (i > 0) topMargin = px(8) })
                 }
             }, lp(-2, -1).apply { marginStart = px(18) })
-        }, LayoutParams(px(640), -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(px(12), 0, 0, px(12)) })
+        }, LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(px(12), 0, px(12), px(12)) })
     }
 
     /** Opens over everything. Main thread. */
@@ -289,15 +297,15 @@ class WeatherCard(c: Context) : FrameLayout(c) {
         details.forEachIndexed { i, (l, v) -> tileLabels[i].text = l; tileValues[i].text = v }
 
         val now = LocalDateTime.now()
-        val hours = if (today) w.hours.filter { !it.time.isBefore(now.withMinute(0).withSecond(0).withNano(0)) }.take(9)
-            else w.hours.filter { it.time.toLocalDate() == d.date && it.time.hour in 6..22 && it.time.hour % 2 == 0 }
+        val hours = if (today) w.hours.filter { !it.time.isBefore(now.withMinute(0).withSecond(0).withNano(0)) }.take(HOURS)
+            else w.hours.filter { it.time.toLocalDate() == d.date && it.time.hour % 2 == 0 }.take(HOURS)
         hourTitle.text = "Hourly forecast · " + if (today) "Today" else d.date.format(fmt("EEE, MMM d"))
-        chart.set(hours.map { it.temp }, hours.map { it.rain })
+        chart.set(hours.map { it.temp }, hours.map { it.rain }, hours.map { if (!it.day && it.code in 0..2) "night" else Weather.kind(it.code) })
         hourCols.forEachIndexed { i, h ->
             val y = hours.getOrNull(i)
             h.view.visibility = if (y == null) INVISIBLE else VISIBLE
             if (y == null) return@forEachIndexed
-            h.label.text = y.time.format(fmt("h a")); h.icon.text = Weather.icon(y.code); h.pop.text = "${y.pop}%"; h.temp.text = deg(y.temp)
+            h.label.text = y.time.format(fmt("h a")); h.icon.text = Weather.icon(y.code, y.day); h.pop.text = "${y.pop}%"; h.temp.text = deg(y.temp)
         }
 
         if (today) {
@@ -323,14 +331,23 @@ class WeatherCard(c: Context) : FrameLayout(c) {
         map.show(w.lat, w.lon, w.place.substringBefore(","))
     }
 
-    /** Rain or snow bars and the temperature line, in the same 9 columns as the hour tiles under it. */
+    /** Each hour's sky, rain or snow bars and the temperature line, in the same columns as the hour tiles under it. */
     private inner class HourChart : View(context) {
         private var temps = emptyList<Double>()
         private var rain = emptyList<Double>()
+        private var skies = emptyList<String>()
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; strokeJoin = Paint.Join.ROUND }
-        fun set(t: List<Double>, r: List<Double>) { temps = t; rain = r; invalidate() }
+        private val skyPaint = Paint()
+        fun set(t: List<Double>, r: List<Double>, k: List<String>) { temps = t; rain = r; skies = k; invalidate() }
         override fun onDraw(c: Canvas) {
-            val gap = px(6).toFloat(); val cw = (width - gap * 8) / 9; val h = height.toFloat()
+            val gap = px(6).toFloat(); val cw = (width - gap * (HOURS - 1)) / HOURS; val h = height.toFloat()
+            // The sky as it is at each hour, top to bottom like the big card's, so sun, cloud, rain or night read at a glance.
+            skies.forEachIndexed { i, k ->
+                val col = SKY[k] ?: return@forEachIndexed
+                val x = i * (cw + gap) - gap / 2
+                skyPaint.shader = android.graphics.LinearGradient(0f, 0f, 0f, h, col[0], col[2], android.graphics.Shader.TileMode.CLAMP)
+                c.drawRect(x, 0f, x + cw + gap, h, skyPaint)
+            }
             val most = maxOf(1.2, rain.maxOrNull() ?: 0.0)  // 1.2 mm in an hour fills the bars' 62%
             p.typeface = Fonts.of(context); p.textSize = px(11).toFloat(); p.style = Paint.Style.FILL
             rain.forEachIndexed { i, r ->
@@ -469,6 +486,7 @@ class WeatherCard(c: Context) : FrameLayout(c) {
         const val BRIGHT = WHITE
         const val SOFT = 0xFFC4C8CC.toInt()
         val COMPASS = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+        const val HOURS = 12
         val PARTS = listOf("Morning" to 6..10, "Midday" to 11..13, "Afternoon" to 14..17, "Evening" to 18..22, "All day" to 0..23)
         val LEGEND = intArrayOf(0xFF2ECC71.toInt(), 0xFF178A4A.toInt(), 0xFFF2C94C.toInt(), 0xFFE0252F.toInt())
         val LEGEND_MM = listOf("0 to 0.5 mm/h", "0.5 to 2.5 mm/h", "2.5 to 7.5 mm/h", "7.5+ mm/h")
@@ -479,6 +497,7 @@ class WeatherCard(c: Context) : FrameLayout(c) {
             "sun" to intArrayOf(0xFF21507F.toInt(), 0xFF14304D.toInt(), 0xFF0A1422.toInt()),
             "partly" to intArrayOf(0xFF2B4A6B.toInt(), 0xFF182838.toInt(), 0xFF0A0F15.toInt()),
             "rain" to intArrayOf(0xFF1E2C3D.toInt(), 0xFF10161E.toInt(), 0xFF06080B.toInt()),
+            "night" to intArrayOf(0xFF141C2E.toInt(), 0xFF0B0F18.toInt(), 0xFF050608.toInt()),
         )
         fun rate(mmH: Double) = when {
             mmH <= 0.01 -> 0xFF3C4043.toInt(); mmH < 0.5 -> LEGEND[0]; mmH < 2.5 -> LEGEND[1]; mmH < 7.5 -> LEGEND[2]; else -> LEGEND[3]
