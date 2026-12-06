@@ -75,15 +75,21 @@ class BridgeService : Service() {
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private var lastEqTick = 0L
-    /** After a sleep, the old stop must not leave editing unlocked before a fresh speed reading. */
-    private fun checkEqWake(now: Long = android.os.SystemClock.elapsedRealtime()) {
-        if (lastEqTick != 0L && now - lastEqTick > EnergyHistory.MAX_GAP_MS) eqAccess.update(null)
-        lastEqTick = now
+    private var lastEnergyTick = 0L
+    private var refreshTruck: (() -> Unit)? = null
+    private fun checkTruckWake(now: Long = android.os.SystemClock.elapsedRealtime()) {
+        val slept = lastEnergyTick != 0L && now - lastEnergyTick > EnergyHistory.MAX_GAP_MS
+        lastEnergyTick = now // refreshTruck invokes callbacks; mark awake before re-entering this guard.
+        if (slept) {
+            truck = truck.afterSleep(); latestTruck = truck
+            eqAccess.update(null); lastSpeedNs = 0L; lastPowerNs = 0L
+            EnergyReports.record(truck)
+            refreshTruck?.invoke()
+        }
     }
     private val energyTick = object : Runnable {
         override fun run() {
-            checkEqWake()
+            checkTruckWake()
             EnergyReports.record(truck)
             onTruck?.invoke(truck)
             main.postDelayed(this, 1000)
@@ -781,20 +787,31 @@ class BridgeService : Service() {
             .also { Log.i(TAG, "truck for Android Auto: ${it.joinToString(" ").ifBlank { "not shared" }}") }
     }
 
+    /** Unavailable values are not current readings; clear the display/recorder cache instead of reusing them. */
+    private fun missingTruckProperty(id: Int) {
+        checkTruckWake()
+        truck = when (id) {
+            VehiclePropertyIds.PERF_VEHICLE_SPEED -> { eqAccess.update(null); lastSpeedNs = 0L; truck.copy(speedMs = null) }
+            VehiclePropertyIds.GEAR_SELECTION -> truck.copy(gear = null)
+            VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE -> truck.copy(rateMw = null)
+            VehiclePropertyIds.EV_BATTERY_LEVEL -> truck.copy(batteryWh = null)
+            VehiclePropertyIds.INFO_EV_BATTERY_CAPACITY -> truck.copy(capacityWh = null)
+            VehiclePropertyIds.EV_CHARGE_STATE -> truck.copy(chargeState = null)
+            VehiclePropertyIds.EV_CHARGE_PORT_CONNECTED -> truck.copy(portConnected = null)
+            VehiclePropertyIds.PERF_ODOMETER -> truck.copy(odometerKm = null)
+            else -> return
+        }
+        latestTruck = truck; EnergyReports.record(truck)
+        val t = truck; main.post { onTruck?.invoke(t) }
+    }
+
     /** Battery, range, speed, gear and parking brake. Whatever the truck refuses simply stays unknown. */
     private fun watchTruck(props: CarPropertyManager) {
-        fun missingSpeed() {
-            eqAccess.update(null)
-            lastSpeedNs = 0L
-            truck = truck.copy(speedMs = null); latestTruck = truck
-            val t = truck
-            main.post { onTruck?.invoke(t) }
-        }
         val callback = object : CarPropertyManager.CarPropertyEventCallback {
             override fun onChangeEvent(v: CarPropertyValue<*>) {
-                checkEqWake()
+                checkTruckWake()
                 if (v.status != CarPropertyValue.STATUS_AVAILABLE) {
-                    if (v.propertyId == VehiclePropertyIds.PERF_VEHICLE_SPEED) missingSpeed()
+                    missingTruckProperty(v.propertyId)
                     return
                 }
                 val x = v.value
@@ -853,7 +870,7 @@ class BridgeService : Service() {
                 main.post { onTruck?.invoke(t) }
             }
             override fun onErrorEvent(propertyId: Int, zone: Int) {
-                if (propertyId == VehiclePropertyIds.PERF_VEHICLE_SPEED) missingSpeed()
+                missingTruckProperty(propertyId)
             }
         }
         // The truck's own distance unit; read once, it only changes in the truck's settings.
@@ -864,10 +881,24 @@ class BridgeService : Service() {
                 truck = truck.copy(fahrenheit = it == android.car.VehicleUnit.FAHRENHEIT)
             }
         }
-        for (id in AA_PROPS + listOf(VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE, VehiclePropertyIds.EV_CHARGE_STATE,
+        val ids = AA_PROPS + listOf(VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE, VehiclePropertyIds.EV_CHARGE_STATE,
             VehiclePropertyIds.EV_CHARGE_TIME_REMAINING, VehiclePropertyIds.EV_CHARGE_PERCENT_LIMIT, VehiclePropertyIds.EV_CHARGE_CURRENT_DRAW_LIMIT,
             VehiclePropertyIds.EV_CHARGE_PORT_OPEN, VehiclePropertyIds.EV_CHARGE_PORT_CONNECTED, VehiclePropertyIds.EV_REGENERATIVE_BRAKING_STATE,
-            VehiclePropertyIds.PERF_ODOMETER, VehiclePropertyIds.ENV_OUTSIDE_TEMPERATURE, VehiclePropertyIds.HVAC_TEMPERATURE_DISPLAY_UNITS)) {
+            VehiclePropertyIds.PERF_ODOMETER, VehiclePropertyIds.ENV_OUTSIDE_TEMPERATURE, VehiclePropertyIds.HVAC_TEMPERATURE_DISPLAY_UNITS)
+        // After a wake, read every property off the main thread, then apply them on main like normal callbacks.
+        refreshTruck = {
+            Thread({
+                val values = ids.map { id -> id to runCatching { props.getProperty<Any>(id, 0) } }
+                main.post {
+                    if (!running) return@post // a query completing after Force Close must not apply old-service readings
+                    values.forEach { (id, v) ->
+                        v.onSuccess { runCatching { callback.onChangeEvent(it) }.onFailure { missingTruckProperty(id) } }
+                            .onFailure { missingTruckProperty(id) }
+                    }
+                }
+            }, "ab-wake").start()
+        }
+        for (id in ids) {
             val rate = if (id == VehiclePropertyIds.PERF_VEHICLE_SPEED || id == VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE ||
                            id == VehiclePropertyIds.PERF_ODOMETER) 1f
                        else CarPropertyManager.SENSOR_RATE_ONCHANGE

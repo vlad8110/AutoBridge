@@ -25,6 +25,7 @@ class EqEditingTest {
     private lateinit var service: BridgeService
     private lateinit var access: EqAccess
     private lateinit var page: EqPanel
+    private lateinit var previousTruck: Truck
     private lateinit var originalPrefs: Map<String, *>
     private val eq get() = Equalizer.music
     private lateinit var gains: FloatArray
@@ -42,6 +43,7 @@ class EqEditingTest {
         prefs.edit().clear().putString("pairCode", "K7QM-3XRP-9TWD").putBoolean("pairedByCode", true)
             .putString("ssid", "MyTruck").putString("password", "old-password").putBoolean("eqAdjust", true).commit()
         originalPrefs = prefs.all.toMap()
+        previousTruck = BridgeService.latestTruck
         gains = eq.gains.copyOf(); enabled = eq.enabled; cut = eq.cutHz; mono = eq.monoBass; level = eq.level; metering = eq.metering
         eq.gains = FloatArray(Equalizer.BANDS.size)
         service = Robolectric.buildService(BridgeService::class.java).get()
@@ -56,6 +58,7 @@ class EqEditingTest {
         assertEquals(originalPrefs.filterKeys { !it.startsWith("eq") }, now)
         eq.gains = gains; eq.enabled = enabled; eq.cutHz = cut; eq.monoBass = mono; eq.level = level; eq.metering = metering
         BridgeService.instance = null
+        BridgeService.latestTruck = previousTruck
         activity.pause().stop().destroy()
     }
     private fun part(name: String): View = ReflectionHelpers.getField(page, name)
@@ -96,8 +99,8 @@ class EqEditingTest {
     @Test fun unknownSpeedAndSleepLockWithoutResettingSoundOrPairing() {
         speed(0f)
         val before = sound()
-        ReflectionHelpers.callInstanceMethod<Void>(service, "checkEqWake", ReflectionHelpers.ClassParameter.from(Long::class.javaPrimitiveType, 1000L))
-        ReflectionHelpers.callInstanceMethod<Void>(service, "checkEqWake", ReflectionHelpers.ClassParameter.from(Long::class.javaPrimitiveType, 1001L + EnergyHistory.MAX_GAP_MS))
+        ReflectionHelpers.callInstanceMethod<Void>(service, "checkTruckWake", ReflectionHelpers.ClassParameter.from(Long::class.javaPrimitiveType, 1000L))
+        ReflectionHelpers.callInstanceMethod<Void>(service, "checkTruckWake", ReflectionHelpers.ClassParameter.from(Long::class.javaPrimitiveType, 1001L + EnergyHistory.MAX_GAP_MS))
         page.accessChanged(); editsEnabled(false)
         speed(10f); editsEnabled(false)
         speed(0f); editsEnabled(true)
