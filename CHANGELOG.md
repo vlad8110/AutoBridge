@@ -3,6 +3,13 @@
 What changed in each AutoBridge version since the project went public (November 23, 2026).
 The truck app comes from the Play Store test. The phone app is on the [Releases](https://github.com/vlad8110/AutoBridge/releases) page; this link always downloads the newest one: https://github.com/vlad8110/AutoBridge/releases/latest/download/AutoBridge-Phone.apk
 
+## Unreleased
+- Background Wi-Fi Test remembers each proved truck's own hotspot, with separate per-code entries. The cache is used only on the matching network and cleared by Forget all; session identity is cleared when the connection ends.
+- Adding or re-entering a truck's pairing code keeps every other saved truck, including older lists with more than 4 codes. Only the Wi-Fi reply is limited, not the saved pairings.
+- On the truck, tap the existing pairing code in Park to show it for 3 minutes, with the characters available to TalkBack. Driving or leaving the app hides it again; revealing the code does not replace it.
+- On the phone, Forget all pairing codes asks for confirmation. Cancel keeps every saved pairing.
+- Updating the phone app preserves existing pairings, including older saved lists with more than 4 codes. Wi-Fi replies prioritize the proved truck and newest saved codes, retaining support for code changes during an older truck's active session. Up to 12 complete proofs fit within the actual 1 KB UTF-8 reply limit; no stored pairing is pruned.
+
 ## 0.8.31 (December 5, 2026, truck app and phone app)
 Update the truck app from the Play Store test. AutoBridge Phone 0.8.31 is recommended (link above); 0.8.30 still works with it. Older pairings and saved hotspots are kept. From the Dev AutoBridge test builds (0.8.64-0.8.68-dev, truck-tested), plus review fixes.
 - Drive and charging reports (Sierra): in Park, tap the middle of the truck bar for the last drive or charge, with power, regen and speed on one graph, pinch to zoom. The last 30 drives and 3 charges are kept.

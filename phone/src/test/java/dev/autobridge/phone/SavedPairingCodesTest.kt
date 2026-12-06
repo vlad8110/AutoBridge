@@ -11,6 +11,35 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class SavedPairingCodesTest {
+    @Test fun beforeAuthenticationTheNewestTwelveTrucksMatchDev() {
+        val codes = List(14) { Pairing.newCode() }
+        assertEquals(codes.asReversed().take(12), WifiDetails.setupCodes(codes, null))
+        assertEquals(codes.first(), WifiDetails.setupCodes(codes, codes.first()).first())
+    }
+
+    @Test fun longHotspotNamesKeepWholeProofsWithinTheOldTrucksReadLimit() {
+        val codes = List(14) { Pairing.newCode() }
+        for (name in listOf("N".repeat(32), "ab".repeat(32), "é".repeat(16))) {
+            val message = WifiDetails(name, "02:1a:2b:3c:4d:5e", 5805).setupMessage("p".repeat(63)) +
+                "PHONE-VERSION 0.8.62-dev 2026-12-02\n"
+            val selected = WifiDetails.setupCodes(codes, null, message)
+            assertEquals(codes.asReversed().take(if (name.length == 64) 11 else 12), selected)
+            val nonce = Pairing.nonce()
+            val signed = Pairing.signSetup(selected, nonce, message)
+            assertTrue(signed.toByteArray(Charsets.UTF_8).size <= 1024)
+            for (code in selected) assertEquals(message to true, Pairing.checkSetup(code, nonce, signed))
+            for (code in codes) {
+                val authenticated = WifiDetails.setupCodes(codes, code, message)
+                assertEquals(code, authenticated.first())
+                val reply = Pairing.signSetup(authenticated, nonce, message)
+                assertTrue(reply.toByteArray(Charsets.UTF_8).size <= 1024)
+                assertEquals(message to true, Pairing.checkSetup(code, nonce, reply))
+            }
+            assertEquals(14, codes.size)
+        }
+    }
+
+
     @Test fun oldSeparateEntriesKeepEveryExistingPairingOnUpdate() {
         val codes = List(14) { Pairing.newCode() }
         val stored = codes.associateWith { it }

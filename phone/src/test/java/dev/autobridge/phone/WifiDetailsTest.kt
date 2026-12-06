@@ -110,7 +110,7 @@ class SetupMessageTest {
         org.junit.Assert.assertTrue(Pairing.signSetup(codes, Pairing.nonce(), longest).length <= 1024)
         // A network name Android can only give as hex (up to 64 characters) still fits.
         val hexName = WifiDetails("ab".repeat(32), "02:1a:2b:3c:4d:5e", 5805).setupMessage("p".repeat(63)) + "PHONE-VERSION 0.8.61-dev 2026-12-02\n"
-        org.junit.Assert.assertTrue(Pairing.signSetup(codes, Pairing.nonce(), hexName).length <= 1024)
+        org.junit.Assert.assertTrue(Pairing.signSetup(WifiDetails.setupCodes(codes, null, hexName), Pairing.nonce(), hexName).toByteArray(Charsets.UTF_8).size <= 1024)
     }
 
     @Test fun rightAfterNewCodeTheTrucksNewCodeStillSigns() {
