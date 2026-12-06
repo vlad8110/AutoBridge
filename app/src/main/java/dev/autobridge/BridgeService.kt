@@ -77,6 +77,7 @@ class BridgeService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var lastEnergyTick = 0L
     private var refreshTruck: (() -> Unit)? = null
+    private val truckRefreshOrder = TruckRefreshOrder()
     private fun checkTruckWake(now: Long = android.os.SystemClock.elapsedRealtime()) {
         val slept = lastEnergyTick != 0L && now - lastEnergyTick > EnergyHistory.MAX_GAP_MS
         lastEnergyTick = now // refreshTruck invokes callbacks; mark awake before re-entering this guard.
@@ -227,6 +228,7 @@ class BridgeService : Service() {
     }
 
     override fun onDestroy() {
+        truckRefreshOrder.close()
         main.removeCallbacks(energyTick)
         EnergyReports.save()
         ScreenCapture.stop()
@@ -383,6 +385,7 @@ class BridgeService : Service() {
                 catch (_: IOException) { so.close(); null } } }
             (known ?: sweep(pool, car, Wireless.PHONE_SETUP_PORT) { ask(it) })?.use { so -> replies[so]?.also { if (so in signedBy) signedReply = it } }
         } finally { pool.shutdownNow() }
+        if (code != s.pairCode) return false // a reply proved before New code cannot update the new identity
         // Only a signed answer can say which phone app this is (any hotspot device could claim "right pair");
         // one without a version line is an older phone app, so the saved one is cleared.
         signedReply?.let { s.phoneVersion = Wireless.phoneVersion(it) ?: "" }
@@ -394,7 +397,7 @@ class BridgeService : Service() {
             "Wi-Fi check: the hotspot ${Wireless.differences(found, saved).joinToString(" and ")} on your phone differs from the truck's; " +
                 if (s.pairedByCode) "tap TEST in settings to use the phone's" else "type this truck's pairing code into AutoBridge Phone, then TEST, or fix it with Edit"
         else checked
-        fix?.let { s.ssid = it.ssid; s.password = it.password; s.bssid = it.bssid }
+        fix?.let { s.setWifi(it.ssid, it.password, it.bssid) }
         // TEST always reports. On its own, a working truck only speaks when it fixed something, and a new truck
         // (asking every 10 s) doesn't repeat itself.
         if (!quiet || found != null || (saved == null && message != lastCheck)) say(message)
@@ -415,6 +418,7 @@ class BridgeService : Service() {
         try {
             say("Looking for the AutoBridge Phone app on the hotspot…")
             repeat(15) {
+                if (code != prefs.pairCode) return
                 // Only the phone app that knows the pairing code (or, until a phone has paired by code, the hotspot
                 // password): anyone else on the hotspot could answer first.
                 var by = Pairing.Result.REFUSED
@@ -426,6 +430,7 @@ class BridgeService : Service() {
                     r != Pairing.Result.REFUSED
                 }
                 if (socket != null) {
+                    if (code != prefs.pairCode) { socket.close(); return }
                     phoneIp = socket.inetAddress.hostAddress
                     if (by == Pairing.Result.CODE) prefs.pairedByCode = true
                     say("Found phone at $phoneIp" + if (by == Pairing.Result.PASSWORD) ". Type the pairing code from Settings into AutoBridge Phone to lock this truck to it" else "")
@@ -434,7 +439,7 @@ class BridgeService : Service() {
                     socket.tcpNoDelay = true
                     val fd = ParcelFileDescriptor.fromSocket(socket).detachFd()  // native side owns this copy
                     socket.close()
-                    main.post { startSession(fd) }
+                    main.post { startSession(fd, code) }
                     if (prefs.logOwed) sendLogs("drive")  // the last drive's end-of-drive log never reached the phone
                     return
                 }
@@ -474,6 +479,19 @@ class BridgeService : Service() {
         }
     }
 
+    /** Owner-confirmed in Park only. End the old session; keep all saved hotspot details. Main thread. */
+    fun newPairCode(): Boolean {
+        if (moving) return false
+        val saved = prefs.newPairCode()
+        if (handle != 0L) endSession()
+        runCatching { logLine?.close() }
+        logLine = null; phoneIp = null
+        busyAt = 0; invitedAt = 0
+        say(if (saved) "New pairing code made. Enter it in AutoBridge Phone before reconnecting"
+            else "Pairing code changed in memory but could not be saved. Keep AutoBridge open and try New code again")
+        return saved
+    }
+
     /** The start screen's Retry: ask the phone to rejoin the hotspot now instead of at the next 10-second try. */
     fun retry() {
         if (invite == null) return say("Retry: the phone isn't connected over Bluetooth yet. Check that its Bluetooth is on and connected to the truck")
@@ -497,8 +515,8 @@ class BridgeService : Service() {
         }
     }
 
-    private fun startSession(fd: Int) {
-        if (!running) { ParcelFileDescriptor.adoptFd(fd).close(); return }  // this copy was stopped meanwhile
+    private fun startSession(fd: Int, code: String) {
+        if (!running || code != prefs.pairCode) { ParcelFileDescriptor.adoptFd(fd).close(); return }  // this copy was stopped meanwhile
         endSession()
         val plan = Display.config(this)
         val v = plan.main
@@ -809,6 +827,9 @@ class BridgeService : Service() {
     private fun watchTruck(props: CarPropertyManager) {
         val callback = object : CarPropertyManager.CarPropertyEventCallback {
             override fun onChangeEvent(v: CarPropertyValue<*>) {
+                truckRefreshOrder.live(v.propertyId) { applyReading(v) }
+            }
+            fun applyReading(v: CarPropertyValue<*>) {
                 checkTruckWake()
                 if (v.status != CarPropertyValue.STATUS_AVAILABLE) {
                     missingTruckProperty(v.propertyId)
@@ -870,7 +891,7 @@ class BridgeService : Service() {
                 main.post { onTruck?.invoke(t) }
             }
             override fun onErrorEvent(propertyId: Int, zone: Int) {
-                missingTruckProperty(propertyId)
+                truckRefreshOrder.live(propertyId) { missingTruckProperty(propertyId) }
             }
         }
         // The truck's own distance unit; read once, it only changes in the truck's settings.
@@ -887,13 +908,17 @@ class BridgeService : Service() {
             VehiclePropertyIds.PERF_ODOMETER, VehiclePropertyIds.ENV_OUTSIDE_TEMPERATURE, VehiclePropertyIds.HVAC_TEMPERATURE_DISPLAY_UNITS)
         // After a wake, read every property off the main thread, then apply them on main like normal callbacks.
         refreshTruck = {
-            Thread({
+            val batch = truckRefreshOrder.begin(ids) // capture before reading, not after a newer callback can arrive
+            if (batch.isNotEmpty()) Thread({
                 val values = ids.map { id -> id to runCatching { props.getProperty<Any>(id, 0) } }
                 main.post {
-                    if (!running) return@post // a query completing after Force Close must not apply old-service readings
+                    if (!running) return@post
+                    checkTruckWake() // another sleep invalidates this batch before any result is accepted
                     values.forEach { (id, v) ->
-                        v.onSuccess { runCatching { callback.onChangeEvent(it) }.onFailure { missingTruckProperty(id) } }
-                            .onFailure { missingTruckProperty(id) }
+                        truckRefreshOrder.apply(id, batch[id]) {
+                            v.onSuccess { runCatching { callback.applyReading(it) }.onFailure { missingTruckProperty(id) } }
+                                .onFailure { missingTruckProperty(id) }
+                        }
                     }
                 }
             }, "ab-wake").start()
@@ -959,9 +984,13 @@ class Settings(private val context: Context) {
         const val HIDE_BATTERY = 4
     }
     private val p = context.getSharedPreferences("autobridge", Context.MODE_PRIVATE)
-    var ssid: String get() = p.getString("ssid", "")!!; set(v) = p.edit().putString("ssid", v.trim()).apply()
-    var password: String get() = p.getString("password", "")!!; set(v) = p.edit().putString("password", v).apply()
-    var bssid: String get() = p.getString("bssid", "")!!; set(v) = p.edit().putString("bssid", v.trim()).apply()
+    val ssid: String get() = p.getString("ssid", "")!!
+    val password: String get() = p.getString("password", "")!!
+    val bssid: String get() = p.getString("bssid", "")!!
+    /** All three in one write, so the Bluetooth invite never reads a new name with an old password. The name is kept
+     *  exactly: a hotspot really named "Sierra " must be joined as that. */
+    fun setWifi(ssid: String, password: String, bssid: String) =
+        p.edit().putString("ssid", ssid).putString("password", password).putString("bssid", bssid.trim()).commit()
     // Android Auto's area, remembered for each truck bar / status bar combination: the same settings always give
     // Android Auto the same size, so it picks the same layout. (2012x1680 is a hair under the line between map-on-top
     // and map-beside; one in-between measurement used to flip it until the next reconnect.) The old shared value is
@@ -1019,9 +1048,14 @@ class Settings(private val context: Context) {
     fun setEqSlot(n: Int, gains: String) = p.edit().putString("eqSlot$n", gains).apply()
 
     /** This truck's pairing code, made once and kept (settings page; typed into AutoBridge Phone). */
-    val pairCode: String get() = p.getString("pairCode", null) ?: Pairing.newCode().also { p.edit().putString("pairCode", it).commit() }
+    val pairCode: String get() = p.getString("pairCode", null) ?: synchronized(Settings::class.java) {
+        // The Wi-Fi check and the settings page can both ask on a new install: only one code is ever made.
+        p.getString("pairCode", null) ?: Pairing.newCode().also { p.edit().putString("pairCode", it).commit() }
+    }
     /** Replaces the code. Truck-paired-by-code stays on, so a phone with only the hotspot password still can't pair. */
-    fun newPairCode() { p.edit().putString("pairCode", Pairing.newCode()).commit() }
+    fun newPairCode() = synchronized(Settings::class.java) {
+        p.edit().putString("pairCode", Pairing.newCode()).putBoolean("pairedByCode", true).commit()
+    }
     /** Set the first time a phone pairs by code: from then on the hotspot password alone is refused. */
     var pairedByCode: Boolean get() = p.getBoolean("pairedByCode", false); set(v) = p.edit().putBoolean("pairedByCode", v).apply()
     /** The phone app's "version date", from its last setup answer ("" until a phone app new enough says). */

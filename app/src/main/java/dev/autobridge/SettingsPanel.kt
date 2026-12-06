@@ -77,7 +77,6 @@ class SettingsPanel(
         if (silverado) buildGm() else buildSierra()
         addView(eqPanel, LayoutParams(-1, -1))  // on top of the settings page when open
         eqPanel.onClosed = {  // the Equalizer light follows the EQ switch
-            if (!silverado) onEq(false)
             if (locked()) close() else { settingsPage.visibility = VISIBLE; refresh() }  // driving: no settings page under the EQ
         }
     }
@@ -121,6 +120,7 @@ class SettingsPanel(
                     addView(LinearLayout(context).apply {
                         addView(text(22f, MUTED).apply { text = if (value === pairing) "Pairing code (tap to show)" else key; gravity = Gravity.CENTER_VERTICAL }, LinearLayout.LayoutParams(px(190), -1))
                         addView(value, LinearLayout.LayoutParams(0, -2, 1f))
+                        if (value === pairing) addView(small("New code") { confirmNewCode() }, LinearLayout.LayoutParams(-2, px(96)))
                         if (value === pairing) {
                             value.minHeight = px(96); value.gravity = Gravity.CENTER_VERTICAL  // a finger-tall strip to tap
                         }
@@ -240,6 +240,7 @@ class SettingsPanel(
             addView(gap(18))
             addView(Gm.text(context, k, 34f, Gm.DIM).apply { text = "Pairing code, for AutoBridge Phone · tap to show" })
             addView(pairing.size(78f).apply { typeface = Fonts.of(context, Fonts.MEDIUM); letterSpacing = 0.14f })
+            addView(Gm.item(context, k, Gm.Icon.PENCIL, "New code", 36f, 92) { confirmNewCode() })
             addView(gap(18))
             for ((key, value) in listOf("Truck app" to version, "Phone app" to phoneApp, "Picture" to picture, "Sound" to sound)) {
                 addView(LinearLayout(context).apply {
@@ -296,10 +297,7 @@ class SettingsPanel(
     }
 
     /** The settings page under the EQ isn't drawn: its charging sweep would otherwise redraw 25 times a second unseen. */
-    private fun openEqPage() { eqPanel.open(); settingsPage.visibility = INVISIBLE; if (!silverado) onEq(true) }
-
-    /** Sierra only: the EQ opened or closed, so MainActivity can keep the truck bar showing under it. */
-    var onEq: (open: Boolean) -> Unit = {}
+    private fun openEqPage() { eqPanel.open(); settingsPage.visibility = INVISIBLE }
 
     /** The page closed (the start screen underneath starts drawing again). */
     var onClosed = {}
@@ -313,7 +311,7 @@ class SettingsPanel(
         if (locked() && eqPanel.visibility != VISIBLE) openEqPage()
     }
 
-    /** Straight to the equalizer (press and hold on the floating gear); its gear and Android Auto buttons work as usual. */
+    /** Straight to the equalizer from the truck bar; its gear and Android Auto buttons work as usual. */
     fun openEq() { open(); if (eqPanel.visibility != VISIBLE) openEqPage() }
 
     /** The settings that change Android Auto's shape; a tile tapped on and back off changes nothing. */
@@ -333,6 +331,7 @@ class SettingsPanel(
     /** The truck's general restrictions changed. Driving off closes Settings; an open EQ keeps its own speed-based access,
      *  without the restart a shape change needs (that waits for the next close, or the next connection). */
     fun movingChanged() {
+        if (locked()) dismissNewCode()
         eqPanel.refresh()
         if (locked()) { forgetDialog?.dismiss(); forgetDialog = null }  // driving off closes the Park-only Forget box
         if (locked()) { pairing.removeCallbacks(hideCode); hideCode.run() }  // driving off hides a shown code
@@ -352,11 +351,13 @@ class SettingsPanel(
 
     /** See [EqPanel.shown]. */
     fun shown(visible: Boolean) {
+        if (!visible || locked()) dismissNewCode()
         if (!visible || locked()) { pairing.removeCallbacks(hideCode); hideCode.run() }
         eqPanel.shown(visible && visibility == VISIBLE)
     }
 
     fun close(): Boolean = eqPanel.close() || (visibility == VISIBLE).also {
+        dismissNewCode()
         visibility = GONE
         pairing.removeCallbacks(hideCode); hideCode.run()  // a shown code doesn't stay up behind a closed page
         onClosed()
@@ -413,14 +414,40 @@ class SettingsPanel(
         aaGlyph.invalidate(); (aaGlyph.parent as View).contentDescription = "Android Auto, ${if (video != null) "running" else "not connected"}"
     }
 
-    /** Forgetting is the one destructive action here, so it asks first and says what happens next. */
+    /** Destructive actions ask first and say what happens next. */
     private var forgetDialog: android.app.Dialog? = null
+    private var newCodeDialog: android.app.Dialog? = null
+
+    private fun dismissNewCode() { newCodeDialog?.dismiss(); newCodeDialog = null }
 
     override fun onDetachedFromWindow() {
+        dismissNewCode()
         pairing.removeCallbacks(hideCode); hideCode.run()
         forgetDialog?.dismiss()
         super.onDetachedFromWindow()
     }  // app closing: no leaked window
+
+    private fun confirmNewCode() {
+        if (locked()) return toast("Park the truck to make a new pairing code")
+        if (newCodeDialog?.isShowing == true) return
+        newCodeDialog = TruckDialog.show(context, "Make a new pairing code?",
+            "This ends the current Android Auto connection and stops phones using the old code from reconnecting. Enter the new code in every phone you want to use with this truck. Saved hotspot details and other trucks' pairings stay unchanged.",
+            ok = "New code", width = 1200) {
+            val service = BridgeService.instance
+            if (visibility != VISIBLE || newCodeDialog?.isShowing != true || locked() || service == null) {
+                toast("Park the truck and open Settings to make a new pairing code")
+                true
+            } else if (service.newPairCode()) {
+                pairing.removeCallbacks(hideCode); hideCode.run()
+                refresh()
+                toast("New pairing code made. Tap it in Park to see it, then enter it in AutoBridge Phone")
+                true
+            } else {
+                toast("Could not save the new code. Keep AutoBridge open and try New code again")
+                true
+            }
+        }
+    }
 
     private fun confirmForget() {
         val name = s.ssid.ifEmpty { return toast("No hotspot details to forget") }

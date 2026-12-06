@@ -31,6 +31,26 @@ class EqualizerTest {
 
     private fun db(after: Double, before: Double) = 20 * kotlin.math.log10(after / before)
 
+
+    @Test fun theEqTurnedBackOnStartsSilent() {
+        for (mode in 0..3) {
+            val eq = Equalizer()
+            val gains = FloatArray(Equalizer.BANDS.size).also { it[1] = 6f }
+            eq.gains = gains
+            eq.cutHz = if (mode == 1 || mode == 3) 80 else 0
+            eq.monoBass = mode >= 2
+            eq.process(sine(70.0, 20000.0))
+            eq.enabled = false
+            eq.process(ByteArray(4800 * 4)) // bypass leaves filter memory untouched
+            eq.enabled = true
+            val after = ByteArray(4800 * 4); eq.process(after)
+            assertTrue("mode $mode", after.all { it == 0.toByte() })
+            assertArrayEquals(gains, eq.gains, 0f)
+            assertEquals(mode >= 2, eq.monoBass)
+            assertEquals(if (mode == 1 || mode == 3) 80 else 0, eq.cutHz)
+        }
+    }
+
     @Test fun aBandSwitchedBackOnStartsSilent() {
         val eq = Equalizer()
         val bass = FloatArray(Equalizer.BANDS.size).also { it[1] = 6f }

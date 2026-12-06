@@ -45,7 +45,7 @@ object Weather {
         private set
     /** Called on the main thread after a new forecast arrives. */
     var onUpdate: (() -> Unit)? = null
-    @Volatile private var askedAt = 0L
+    @Volatile private var askedAt = Long.MIN_VALUE / 2
     @Volatile private var busy = false  // set on the weather thread, read on the main one
     private val main by lazy { Handler(Looper.getMainLooper()) }  // lazy: unit tests have no main looper
 
@@ -108,7 +108,7 @@ object Weather {
 
     /** Fetches a new forecast when the last is [maxAge]+ old (5 minutes after a failure). Main thread; the fetch runs on its own. */
     fun refresh(c: Context, maxAge: Long = 30 * 60_000L) {
-        val now = System.currentTimeMillis()
+        val now = android.os.SystemClock.elapsedRealtime()
         if (busy || now - askedAt < if (forecast == null) 5 * 60_000L else maxAge) return
         askedAt = now  // also without a location: the driver card asks every second
         val loc = runCatching {

@@ -17,6 +17,9 @@ class Equalizer(private val rate: Int = 48_000) {
     @Volatile var gains: FloatArray = FloatArray(BANDS.size)
         set(v) { field = v.copyOf(); dirty = true }
     @Volatile var enabled = true
+        set(v) { if (v && !field) restart = true; field = v }
+    /** Set when the EQ is turned back on: its filters start from silence, not from sound minutes old (a click). */
+    @Volatile private var restart = false
     /** Crossover (Sierra): everything below this many Hz is cut, 24 dB an octave; 0 is off. */
     @Volatile var cutHz = 0
         set(v) { field = v; dirty = true }
@@ -130,6 +133,11 @@ class Equalizer(private val rate: Int = 48_000) {
     }
 
     private fun equalize(pcm: ByteArray) {
+        if (restart) {
+            restart = false
+            for (x in state + cutState) x.forEach { it.fill(0.0) }
+            monoLowState.forEach { it.fill(0.0) }; monoHighState.forEach { ch -> ch.forEach { it.fill(0.0) } }
+        }
         if (dirty) rebuild()
         if (active.isEmpty() && cut == 0 && !mono) return
         var i = 0

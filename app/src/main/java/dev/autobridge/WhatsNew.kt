@@ -27,12 +27,14 @@ object WhatsNew {
     /** Newest first; add each release at the top. Only the first two are shown, so older ones can go. */
     private val releases = listOf(
         Release(81, "0.8.31", listOf(
+            Item(Gm.Icon.PENCIL, "New code, only when you choose",
+                "In Park, New code asks before replacing this truck's code and ending its connection. Enter the new code in each phone for this truck. Cancel keeps the current code; hotspot details and other trucks stay saved."),
             Item(Gm.Icon.BATTERY, "Drive and charging reports",
                 "In Park, tap the middle of the truck bar for your last drive or charge: power, regen and speed on one graph. Pinch to zoom.", gm = false),
             Item(Gm.Icon.BATTERY, "Range follows the battery",
                 "Between the truck's own range updates, the range goes down as the battery does, instead of staying too high."),
             Item(Gm.Icon.PENCIL, "Pairing code: tap to show",
-                "In Park, tap the code to show it for 3 minutes. Hidden, it shows no letters, so photos and screenshots don't give it away."),
+                "In Park, tap the code to show it for 3 minutes. Hidden, only the last four characters stay visible."),
             Item(Gm.Icon.LOG, "Answers you can read",
                 "Wi-Fi Test and Send log answer in a box with OK, not a quick note that disappears."),
         )),
