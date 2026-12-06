@@ -123,7 +123,6 @@ class SettingsPanel(
                         addView(value, LinearLayout.LayoutParams(0, -2, 1f))
                         if (value === pairing) {
                             value.minHeight = px(96); value.gravity = Gravity.CENTER_VERTICAL  // a finger-tall strip to tap
-                            addView(small("New code") { confirmNewCode() }, LinearLayout.LayoutParams(-2, px(96)))
                         }
                     }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
                 }
@@ -241,7 +240,6 @@ class SettingsPanel(
             addView(gap(18))
             addView(Gm.text(context, k, 34f, Gm.DIM).apply { text = "Pairing code, for AutoBridge Phone · tap to show" })
             addView(pairing.size(78f).apply { typeface = Fonts.of(context, Fonts.MEDIUM); letterSpacing = 0.14f })
-            addView(Gm.item(context, k, Gm.Icon.PENCIL, "New code", 36f, 72) { confirmNewCode() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(4) })
             addView(gap(18))
             for ((key, value) in listOf("Truck app" to version, "Phone app" to phoneApp, "Picture" to picture, "Sound" to sound)) {
                 addView(LinearLayout(context).apply {
@@ -352,7 +350,10 @@ class SettingsPanel(
     }
 
     /** See [EqPanel.shown]. */
-    fun shown(visible: Boolean) = eqPanel.shown(visible && visibility == VISIBLE)
+    fun shown(visible: Boolean) {
+        if (!visible || locked()) { pairing.removeCallbacks(hideCode); hideCode.run() }
+        eqPanel.shown(visible && visibility == VISIBLE)
+    }
 
     fun close(): Boolean = eqPanel.close() || (visibility == VISIBLE).also {
         visibility = GONE
@@ -414,7 +415,11 @@ class SettingsPanel(
     /** Forgetting is the one destructive action here, so it asks first and says what happens next. */
     private var forgetDialog: android.app.Dialog? = null
 
-    override fun onDetachedFromWindow() { forgetDialog?.dismiss(); super.onDetachedFromWindow() }  // app closing: no leaked window
+    override fun onDetachedFromWindow() {
+        pairing.removeCallbacks(hideCode); hideCode.run()
+        forgetDialog?.dismiss()
+        super.onDetachedFromWindow()
+    }  // app closing: no leaked window
 
     private fun confirmForget() {
         val name = s.ssid.ifEmpty { return toast("No hotspot details to forget") }
@@ -425,20 +430,6 @@ class SettingsPanel(
     /** Stops AutoBridge and Android Auto until it's opened again: asks first, a stray tap mustn't end navigation. */
     private fun confirmExit() {
         forgetDialog = TruckDialog.show(context, "Close AutoBridge?", "Android Auto stops until you open AutoBridge again.", ok = "Close", width = 1100) { onExit(); true }
-    }
-
-    /** A lost or sold phone that knew the code is locked out; your own phone needs the new code typed once. Park only. */
-    private fun confirmNewCode() {
-        when (BridgeService.instance?.moving) {
-            null -> return toast("Open AutoBridge once, then try again")
-            true -> return toast("Park the truck to make a new pairing code")
-            false -> {}
-        }
-        forgetDialog = TruckDialog.show(context, "Make a new pairing code?",
-            "Any phone that knows the old code stops connecting. Then type the new code into AutoBridge Phone, under Pairing code.",
-            ok = "New code", width = 1200) {
-            s.newPairCode(); pairing.removeCallbacks(hideCode); hideCode.run(); toast("New pairing code made. Tap it in Park to see it"); true
-        }
     }
 
     // ---- building blocks, in the truck's boxy style ----
