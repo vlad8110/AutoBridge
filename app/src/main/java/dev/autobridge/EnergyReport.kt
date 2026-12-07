@@ -8,6 +8,7 @@ import android.graphics.RectF
 import android.graphics.LinearGradient
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.graphics.ColorFilter
 import android.graphics.PixelFormat
 import android.os.Bundle
@@ -39,6 +40,7 @@ import kotlin.math.roundToInt
 class EnergyReport(context: Context, private val source: () -> List<EnergySession> = EnergyReports::sessions) : FrameLayout(context) {
     private val scale = resources.displayMetrics.let { minOf(it.widthPixels / 1920f, it.heightPixels / 1200f).coerceIn(0.5f, 1.5f) }
     private fun px(n: Number) = (n.toFloat() * scale).roundToInt()
+    private val sierra = !Settings.silverado(context)
     private val page = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(px(32), px(22), px(32), px(24)) }
     private val title = label(46f).apply { typeface = Fonts.of(context, Fonts.MEDIUM) }
     private val summary = label(32f)
@@ -81,19 +83,37 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
     init {
         visibility = GONE; background = TruckBar.chamfer(BLACK, OUTLINE_DULL, px(20).toFloat()); isClickable = true
         addView(ScrollView(context).apply { isFillViewport = true; addView(page) }, LayoutParams(-1, -1))
-        page.addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            // Close on the left, the driver's side of the Sierra's screen.
-            addView(button("Close") { close() }.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 30f * scale) }, LinearLayout.LayoutParams(px(145), px(62)))
-            addView(title, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(24) })
-        })
-        page.addView(LinearLayout(context).apply {
-            addView(driveTab.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 28f * scale) }, LinearLayout.LayoutParams(px(170), px(50)))
-            addView(chargeTab.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 28f * scale) }, LinearLayout.LayoutParams(px(170), px(50)).apply { marginStart = px(12) })
-            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(newer.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 26f * scale) }, LinearLayout.LayoutParams(px(190), px(50)))
-            addView(older.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 26f * scale) }, LinearLayout.LayoutParams(px(190), px(50)).apply { marginStart = px(12) })
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(4) })
+        if (sierra) {
+            // One row: a round ✕ on the driver's side, then the red Drives / Charging tabs; no title.
+            val x = label(34f).apply {
+                text = "✕"; gravity = Gravity.CENTER; contentDescription = "Close"; isFocusable = true; setOnClickListener { close() }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF3A3D41.toInt()) }
+                setOnFocusChangeListener { view, focus -> view.foreground = if (focus) GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(px(2), WHITE) } else null }
+            }
+            page.addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(x, LinearLayout.LayoutParams(px(64), px(64)))
+                addView(driveTab.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 30f * scale) }, LinearLayout.LayoutParams(px(190), px(60)).apply { marginStart = px(28) })
+                addView(chargeTab.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 30f * scale) }, LinearLayout.LayoutParams(px(190), px(60)).apply { marginStart = px(14) })
+                addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+                addView(newer.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 26f * scale) }, LinearLayout.LayoutParams(px(190), px(50)))
+                addView(older.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 26f * scale) }, LinearLayout.LayoutParams(px(190), px(50)).apply { marginStart = px(12) })
+            })
+        } else {
+            page.addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                // Close on the left, the driver's side of the screen.
+                addView(button("Close") { close() }.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 30f * scale) }, LinearLayout.LayoutParams(px(145), px(62)))
+                addView(title, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(24) })
+            })
+            page.addView(LinearLayout(context).apply {
+                addView(driveTab.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 28f * scale) }, LinearLayout.LayoutParams(px(170), px(50)))
+                addView(chargeTab.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 28f * scale) }, LinearLayout.LayoutParams(px(170), px(50)).apply { marginStart = px(12) })
+                addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+                addView(newer.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 26f * scale) }, LinearLayout.LayoutParams(px(190), px(50)))
+                addView(older.apply { setTextSize(TypedValue.COMPLEX_UNIT_PX, 26f * scale) }, LinearLayout.LayoutParams(px(190), px(50)).apply { marginStart = px(12) })
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(4) })
+        }
         page.addView(tableScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(14) })
         page.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(22); bottomMargin = px(8) })
         page.addView(metricsScroll, LinearLayout.LayoutParams(-1, px(94)).apply { topMargin = px(18); bottomMargin = px(18) })
@@ -296,7 +316,11 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
     private fun updateCharts() {
         compare = kind == EnergyKind.CHARGE && previousCharge() != null
         driveTab.isSelected = kind == EnergyKind.DRIVE; chargeTab.isSelected = kind == EnergyKind.CHARGE
-        underline(driveTab, kind == EnergyKind.DRIVE); underline(chargeTab, kind == EnergyKind.CHARGE)
+        if (sierra) listOf(driveTab to EnergyKind.DRIVE, chargeTab to EnergyKind.CHARGE).forEach { (v, k) ->
+            // GM red: filled when picked, a red edge when not, so both read as buttons.
+            val on = kind == k
+            v.background = TruckBar.chamfer(if (on) GM_RED else 0x26C62828, GM_RED, px(12).toFloat()); v.setTextColor(WHITE)
+        } else { underline(driveTab, kind == EnergyKind.DRIVE); underline(chargeTab, kind == EnergyKind.CHARGE) }
         listOf(socTab, timeTab).forEach { v ->
             val selected = (v == socTab) == soc
             v.background = if (selected) TruckBar.chamfer(BLACK, WHITE, px(10).toFloat()) else null
@@ -813,6 +837,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
 
     private companion object {
         const val RED = 0xFFEE2044.toInt()
+        const val GM_RED = 0xFFC62828.toInt()  // the weather card's picked day and Close
         const val GREEN = 0xFF72D65C.toInt()
         const val STRIP_H = 120
         const val SPEED_GAP = 72  // room for the speed graph's title row
