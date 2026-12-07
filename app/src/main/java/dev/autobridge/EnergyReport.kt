@@ -450,13 +450,17 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
         }
     }
 
-    /** The one graph: power and regen as filled areas (with speed on its own scale while driving), zoomable by pinching. */
+    /** Power and regen as filled areas, zoomable by pinching. While driving, speed has its own graph below (Sierra) or its own scale on the right (Silverado). */
     private inner class Graph : View(context) {
+        private var split = false  // set each draw: a Sierra drive splits speed into its own graph
+        /** Bottom of the power graph; when split, the speed graph starts SPEED_GAP below it. */
+        private val powerBottom get() = if (split) top + (bottom - top - px(SPEED_GAP)) * .55f else bottom
+        private val speedTop get() = if (split) powerBottom + px(SPEED_GAP) else top
         private val ink = Ink()
         private val paint get() = ink.paint
         private val trace = Tracer()
         private val left get() = px(118).toFloat()
-        private val right get() = width - px(if (kind == EnergyKind.CHARGE) 40 else 104).toFloat()
+        private val right get() = width - px(if (kind == EnergyKind.CHARGE || split) 40 else 104).toFloat()
         private val top get() = px(if (kind == EnergyKind.CHARGE && !soc) 128 else 98).toFloat()
         private val bottom get() = height - px(if (kind == EnergyKind.CHARGE) 96 else 64).toFloat()
         private fun xf(f: Float) = left + (f - winA) / (winB - winA) * (right - left)
@@ -480,14 +484,16 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             super.onDraw(c)
             val charging = kind == EnergyKind.CHARGE
             ink.card(c, px(2).toFloat(), px(2).toFloat(), width - px(2).toFloat(), height - px(4).toFloat())
-            val title = if (charging) "Charging curve" else "Power, regen & speed"
+            split = !charging && !Settings.silverado(context)
+            val title = if (charging) "Charging curve" else if (split) "Power & regen" else "Power, regen & speed"
             ink.text(c, title, px(26).toFloat(), px(46).toFloat(), 30f, maxWidth = width * .3f, weight = Fonts.MEDIUM)
             val s = chosen ?: return
             val prev = if (compare && charging) previousCharge() else null
             legend(c, charging, prev != null, px(26) + ink.width(title, 30f) + px(56))
-            ink.well(c, left, top, right, bottom)
+            ink.well(c, left, top, right, powerBottom)
+            if (split) ink.well(c, left, speedTop, right, bottom)
             val (low, high, step) = kwScale(s, prev)
-            fun y(v: Float) = bottom - (v - low) / (high - low) * (bottom - top)
+            fun y(v: Float) = powerBottom - (v - low) / (high - low) * (powerBottom - top)
             val zero = y(0f)
             for (i in 0..((high - low) / step).roundToInt()) {
                 val v = low + i * step
@@ -495,13 +501,23 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
                 ink.text(c, (if (!charging && v > 0) "+" else "") + v.roundToInt(), left - px(14), y(v) + px(8), 22f, if (!charging && v < 0) GREEN else 0xFFB8BEC2.toInt(), Paint.Align.RIGHT)
             }
             if (charging) ink.text(c, "kW", left - px(14), top - px(if (!soc) 50 else 18), 22f, MUTED, Paint.Align.RIGHT)  // above the % marks
-            else axisTitle(c, "Power (kW)", px(34).toFloat())
+            else axisTitle(c, "Power (kW)", px(34).toFloat(), (top + powerBottom) / 2)
             val mphTop = if (charging) 0f else max(10f, s.points.mapNotNull(::speedOf).maxOrNull() ?: 0f).let { ceil(it / 10) * 10 }
-            fun sy(v: Float) = bottom - v / mphTop * (bottom - top)
-            if (!charging) {
+            fun sy(v: Float) = bottom - v / mphTop * (bottom - speedTop)
+            val unit = if (miles()) "mph" else "km/h"
+            if (split) {
+                ink.text(c, "Speed", px(26).toFloat(), speedTop - px(24), 30f, weight = Fonts.MEDIUM)
+                legend(c, false, false, px(26) + ink.width("Speed", 30f) + px(56), speedTop - px(24), speedRow = true)
+                val every = listOf(10, 20, 40, 80).firstOrNull { sy(0f) - sy(it.toFloat()) >= px(34) } ?: 100
+                for (v in 0..mphTop.toInt() step every) {
+                    ink.reset(0xFF262B2F.toInt(), Paint.Style.STROKE, px(1).coerceAtLeast(1).toFloat()); c.drawLine(left, sy(v.toFloat()), right, sy(v.toFloat()), paint)
+                    ink.text(c, "$v", left - px(14), sy(v.toFloat()) + px(8), 22f, 0xFFB8BEC2.toInt(), Paint.Align.RIGHT)
+                }
+                axisTitle(c, "Speed ($unit)", px(34).toFloat(), (speedTop + bottom) / 2)
+            } else if (!charging) {
                 val every = if (mphTop <= 80) 10 else 20
                 for (v in 0..mphTop.toInt() step every) ink.text(c, "$v", right + px(16), sy(v.toFloat()) + px(8), 22f, 0xFFB8BEC2.toInt())
-                axisTitle(c, "Speed (${if (miles()) "mph" else "km/h"})", right + px(82))
+                axisTitle(c, "Speed ($unit)", right + px(82))
             }
             xTicks(c, charging)
             if (charging && !soc) percentTicks(c, s)
@@ -516,15 +532,17 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
                 ink.reset(WHITE); paint.shader = LinearGradient(0f, top, 0f, bottom, 0x66E8EAED, 0x06E8EAED, Shader.TileMode.CLAMP); c.drawPath(trace.area, paint)
                 ink.glow(c, trace.curve, WHITE, 3f, 0xAAFFFFFF.toInt())
             } else {
+                c.save(); c.clipRect(left, top, right, powerBottom)
                 trace.trace(s.points, ::xOf, { kw(it)?.let(::y) }, zero)
                 depth(c, trace.area)
                 c.save(); c.clipRect(left, top, right, zero)
                 ink.reset(RED); paint.shader = LinearGradient(0f, top, 0f, zero, 0xE0EE2044.toInt(), 0x30EE2044, Shader.TileMode.CLAMP); c.drawPath(trace.area, paint)
                 ink.glow(c, trace.curve, RED, 2.5f); c.restore()
-                c.save(); c.clipRect(left, zero, right, bottom)
+                c.save(); c.clipRect(left, zero, right, powerBottom)
                 ink.reset(GREEN); paint.shader = LinearGradient(0f, zero, 0f, bottom, 0x3072D65C, 0xE072D65C.toInt(), Shader.TileMode.CLAMP); c.drawPath(trace.area, paint)
                 ink.glow(c, trace.curve, GREEN, 2.5f); c.restore()
                 ink.reset(WHITE, Paint.Style.STROKE, px(2).toFloat()); c.drawLine(left, zero, right, zero, paint)
+                c.restore()
                 s.avgSpeed?.let { avg ->
                     val v = sy(avg * speedFactor())
                     ink.reset(0xFFC9CED2.toInt(), Paint.Style.STROKE, px(1.5f).toFloat()); paint.pathEffect = ink.dash; c.drawLine(left, v, right, v, paint)
@@ -541,9 +559,8 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             }
         }
 
-        /** A side title turned on its end, centred on the graph's height. */
-        private fun axisTitle(c: Canvas, text: String, x: Float) {
-            val y = (top + bottom) / 2
+        /** A side title turned on its end, centred on its graph's height. */
+        private fun axisTitle(c: Canvas, text: String, x: Float, y: Float = (top + bottom) / 2) {
             c.save(); c.rotate(-90f, x, y); ink.text(c, text, x, y, 22f, MUTED, Paint.Align.CENTER); c.restore()
         }
 
@@ -552,23 +569,24 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             c.save(); c.translate(0f, px(6).toFloat()); ink.reset(0x70000000); c.drawPath(area, paint); c.restore()
         }
 
-        private fun legend(c: Canvas, charging: Boolean, previous: Boolean, start: Float) {
+        private fun legend(c: Canvas, charging: Boolean, previous: Boolean, start: Float, base: Float = px(46).toFloat(), speedRow: Boolean = false) {
             var x = start
             val limit = width - px(if (charging) 360 else 30)  // the Battery % | Time switch sits at the right while charging
             fun item(name: String, mark: (Float) -> Unit) {
                 val end = x + px(52) + ink.width(name, 22f)
                 if (end > limit) { x = Float.MAX_VALUE / 2; return }
-                mark(x); ink.text(c, name, x + px(52), px(46).toFloat(), 22f); x = end + px(40)
+                mark(x); ink.text(c, name, x + px(52), base, 22f); x = end + px(40)
             }
             fun lineMark(color: Int, dashed: Boolean) = { at: Float ->
-                ink.reset(color, Paint.Style.STROKE, px(4).toFloat()); if (dashed) paint.pathEffect = ink.dash; c.drawLine(at, px(38).toFloat(), at + px(40), px(38).toFloat(), paint)
+                ink.reset(color, Paint.Style.STROKE, px(4).toFloat()); if (dashed) paint.pathEffect = ink.dash; c.drawLine(at, base - px(8), at + px(40), base - px(8), paint)
             }
-            fun boxMark(color: Int) = { at: Float -> ink.reset(color); ink.box.set(at + px(8), px(26).toFloat(), at + px(32), px(48).toFloat()); c.drawRoundRect(ink.box, px(4).toFloat(), px(4).toFloat(), paint) }
+            fun boxMark(color: Int) = { at: Float -> ink.reset(color); ink.box.set(at + px(8), base - px(20), at + px(32), base + px(2)); c.drawRoundRect(ink.box, px(4).toFloat(), px(4).toFloat(), paint) }
             if (charging) {
                 item("Latest charge", lineMark(WHITE, false))
                 if (previous) item("Previous charge", lineMark(0xFFA9AEB2.toInt(), true))
             } else {
-                item("Power (kW, +)", boxMark(RED)); item("Regen (kW, −)", boxMark(GREEN)); item("Speed (${if (miles()) "mph" else "km/h"})", lineMark(WHITE, false)); item("Avg", lineMark(0xFFC9CED2.toInt(), true))
+                if (!speedRow) { item("Power (kW, +)", boxMark(RED)); item("Regen (kW, −)", boxMark(GREEN)) }
+                if (speedRow || !split) { item("Speed (${if (miles()) "mph" else "km/h"})", lineMark(WHITE, false)); item("Avg", lineMark(0xFFC9CED2.toInt(), true)) }
             }
         }
 
@@ -588,7 +606,8 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             }
             for ((f, label) in ticks) {
                 val xx = xf(f)
-                ink.reset(0xFF262B2F.toInt(), Paint.Style.STROKE, px(1).coerceAtLeast(1).toFloat()); c.drawLine(xx, top, xx, bottom, paint)
+                ink.reset(0xFF262B2F.toInt(), Paint.Style.STROKE, px(1).coerceAtLeast(1).toFloat()); c.drawLine(xx, top, xx, powerBottom, paint)
+                if (split) c.drawLine(xx, speedTop, xx, bottom, paint)
                 paint.color = 0xFF969DA2.toInt(); c.drawLine(xx, bottom, xx, bottom + px(8), paint)
                 ink.text(c, label, xx, bottom + px(36), 22f, 0xFFB8BEC2.toInt(), when { xx > right - px(50) -> Paint.Align.RIGHT; xx < left + px(50) -> Paint.Align.LEFT; else -> Paint.Align.CENTER })
             }
@@ -796,6 +815,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
         const val RED = 0xFFEE2044.toInt()
         const val GREEN = 0xFF72D65C.toInt()
         const val STRIP_H = 120
+        const val SPEED_GAP = 72  // room for the speed graph's title row
         const val SHORT_METERS = 160.9344  // 0.1 mi
         /** Pinching stops at 25 times. */
         const val MIN_WINDOW = 0.04f
