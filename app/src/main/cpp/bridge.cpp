@@ -334,8 +334,11 @@ struct Video : Base, aasdk::channel::mediasink::video::IVideoMediaSinkServiceEve
         ch->sendChannelSetupResponse(c, std::move(p));
         ch->receive(shared_from_this());
     }
-    void onMediaChannelStartIndication(const media::shared::message::Start &i) override { sessionId = i.session_id(); ch->receive(shared_from_this()); }
-    void onMediaChannelStopIndication(const media::shared::message::Stop &) override { ch->receive(shared_from_this()); }
+    void onMediaChannelStartIndication(const media::shared::message::Start &i) override {
+        LOG("main video: phone started its video (session %d, settings %d)", (int) i.session_id(), (int) i.configuration_index());
+        sessionId = i.session_id(); ch->receive(shared_from_this());
+    }
+    void onMediaChannelStopIndication(const media::shared::message::Stop &) override { LOG("main video: phone stopped its video"); ch->receive(shared_from_this()); }
     void onMediaWithTimestampIndication(aasdk::messenger::Timestamp::ValueType ts, const DataConstBuffer &b) override {
         s.listener.video(b, ts);
         media::source::message::Ack ack;
@@ -347,6 +350,7 @@ struct Video : Base, aasdk::channel::mediasink::video::IVideoMediaSinkServiceEve
     void onMediaIndication(const DataConstBuffer &b) override { onMediaWithTimestampIndication(0, b); }
     void onVideoFocusRequest(const media::video::message::VideoFocusRequestNotification &r) override {
         bool projected = r.mode() != media::video::message::VIDEO_FOCUS_NATIVE;
+        LOG("main video: phone asked for the screen %s", projected ? "back" : "to go to the truck's own screen");
         s.listener.videoFocus(projected);  // phone's "exit" button asks for the car's own UI
         s.sendVideoFocus(projected, false);
         ch->receive(shared_from_this());
