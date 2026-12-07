@@ -3,7 +3,9 @@
 What changed in each AutoBridge version since the project went public (November 23, 2026).
 The truck app comes from the Play Store test. The phone app is on the [Releases](https://github.com/vlad8110/AutoBridge/releases) page; this link always downloads the newest one: https://github.com/vlad8110/AutoBridge/releases/latest/download/AutoBridge-Phone.apk
 
-## Unreleased
+## 0.8.32 (December 7, 2026, truck app and phone app)
+Update the truck app from the Play Store test. AutoBridge Phone 0.8.32 is recommended (link above); 0.8.30 and 0.8.31 still work with it. Older pairings and saved hotspots are kept.
+- Drive report (Sierra): speed has its own graph under power and regen, on the same time line, with its own scale, the dashed average speed and the Avg and Peak chips. Charge reports and Silverado keep the combined graph.
 - Restore New code with a Park-only confirmation. Only confirming replaces this truck’s code, ends its current connection and requires phones to enter the new code. Cancel and normal updates preserve the code; saved hotspot details and other trucks stay intact.
 - Match Dev’s parked hold-to-move Settings button, monotonic weather refresh timer, clean EQ filter restart, serialized pairing-code additions, atomic hotspot saves and hidden driver-display refresh pause. Existing pairing codes, saved hotspot keys and older connection compatibility are retained.
 - Sierra Settings and EQ both end above the truck bar when it is visible, keeping its readings and controls live. The page fills the space when the bar is hidden; Silverado/Cadillac layouts keep their existing behavior.

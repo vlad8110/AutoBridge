@@ -26,6 +26,18 @@ object WhatsNew {
 
     /** Newest first; add each release at the top. Only the first two are shown, so older ones can go. */
     private val releases = listOf(
+        Release(82, "0.8.32", listOf(
+            Item(Gm.Icon.BATTERY, "Speed gets its own graph",
+                "In the drive report, speed now sits in its own graph under power and regen, with the average speed as a dashed line.", gm = false),
+            Item(Gm.Icon.EQ, "EQ at low speed",
+                "The EQ unlocks once you stop and stays unlocked up to 35 mph. Presets work any time."),
+            Item(Gm.Icon.POWER, "Force Close in one tap",
+                "Force Close shuts AutoBridge and Android Auto right away, no extra question."),
+            Item(Gm.Icon.CLOCK, "New weather look",
+                "Days along the bottom, bigger details and radar, and a smooth hourly temperature curve."),
+            Item(Gm.Icon.WIFI_CHECK, "Wi-Fi Test with the phone app closed",
+                "AutoBridge Phone remembers each truck's own hotspot, so Test passes even when the phone app is in the background."),
+        )),
         Release(81, "0.8.31", listOf(
             Item(Gm.Icon.PENCIL, "New code, only when you choose",
                 "In Park, New code asks before replacing this truck's code and ending its connection. Enter the new code in each phone for this truck. Cancel keeps the current code; hotspot details and other trucks stay saved."),
