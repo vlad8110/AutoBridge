@@ -73,21 +73,19 @@ class WeatherCardTest {
     private fun fieldText(name: String): TextView = ReflectionHelpers.getField(card, name)
     private fun bounds(v: View) = Rect().also { assertTrue(v.getGlobalVisibleRect(it)) }
 
-    @Test fun daysAndAccessibleCloseRemainReachableAtTheBottomWithAndWithoutAlerts() {
+    @Test fun daysStayAtTheBottomWithAndWithoutAlertsAndTheTruckBarClosesTheSierraCard() {
         for (alerts in listOf(false, true)) {
             ReflectionHelpers.setStaticField(Weather::class.java, "forecast", forecast(alerts)); refresh()
             val close = text("✕")
-            assertEquals("Close", close.contentDescription)
-            assertTrue(close.createAccessibilityNodeInfo().isClickable)
+            assertEquals(View.GONE, close.visibility)  // Sierra: the truck bar's temperature tile closes the card (owner, 12/8)
             val row = close.parent as ViewGroup
             assertEquals(8, row.childCount)
-            val closeBounds = bounds(close)
-            assertTrue(closeBounds.top > card.height * .8)
+            val first = bounds(row.getChildAt(1))
+            assertTrue(first.top > card.height * .8)
             for (i in 1 until row.childCount) {
                 val b = bounds(row.getChildAt(i))
-                assertTrue(b.left >= closeBounds.right)
-                assertEquals(closeBounds.bottom, b.bottom)
-                assertTrue(b.right <= card.width)
+                assertEquals(first.bottom, b.bottom)
+                assertTrue(b.left >= 0 && b.right <= card.width)
             }
             assertFalse(nodes().filterIsInstance<TextView>().any { it.text.toString() == "Weather forecast" })
         }
