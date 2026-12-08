@@ -55,6 +55,13 @@ class LiveDriveTest {
         assertEquals(View.GONE, report.visibility)
     }
 
+    @Test fun liveGraphFillsUpTo30MinutesThenKeepsTheLast30() {
+        assertEquals(0f, liveStart(10 * 60_000L), 0f)       // 10 min drive: all of it
+        assertEquals(0f, liveStart(30 * 60_000L), 0f)       // exactly 30: still all of it
+        assertEquals(0.5f, liveStart(60 * 60_000L), 1e-6f)  // an hour: the last half
+        assertEquals(0f, liveStart(0L), 0f)                 // just started
+    }
+
     @Test fun liveMeterRunsFromFullRegenToFullPowerWithZeroWhereTheTruckBarHasIt() {
         assertEquals(250f / 820f, liveMeterAt(0f), 1e-4f)
         assertEquals(0f, liveMeterAt(-250f), 1e-4f)

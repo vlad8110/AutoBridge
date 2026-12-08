@@ -124,7 +124,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         if (Settings.silverado(this)) useCurvedEdge()
         // A card opening or closing lays the screen out again: the bar's tiles follow (open card = its close button).
         screen.viewTreeObserver.addOnGlobalLayoutListener {
-            truckBar.cardsOpen(energyReport.visibility == View.VISIBLE, weatherCard.visibility == View.VISIBLE, settingsPanel.visibility == View.VISIBLE)
+            truckBar.cardsOpen(energyReport.visibility == View.VISIBLE, weatherCard.visibility == View.VISIBLE, settingsPanel.visibility == View.VISIBLE, settingsPanel.eqOpen)
         }
         askPermissionsThenStart()
     }

@@ -41,7 +41,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
     private val scale = resources.displayMetrics.let { minOf(it.widthPixels / 1920f, it.heightPixels / 1200f).coerceIn(0.5f, 1.5f) }
     private fun px(n: Number) = (n.toFloat() * scale).roundToInt()
     private val sierra = !Settings.silverado(context)
-    private val page = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(px(32), px(22), px(32), px(24)) }
+    private val page = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(px(32), px(22), px(32), px(8)) }
     private val title = label(46f).apply { typeface = Fonts.of(context, Fonts.MEDIUM) }
     private val summary = label(32f)
     private val inspection = label(18f)
@@ -151,6 +151,12 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
         // Tall enough for the number box; on a short screen the page scrolls instead.
         ((power.parent as View).layoutParams as LinearLayout.LayoutParams).height = max(px(520), available - px(STRIP_H + 12) - if (live) px(LIVE_METER_H - STRIP_H) else 0)
         (effGraph.layoutParams as LinearLayout.LayoutParams).height = max(px(760), MeasureSpec.getSize(heightMeasureSpec) - px(190))
+        // Whatever is still empty at the bottom goes to the graph (the power and speed graphs, or the efficiency graph), so
+        // only the page's 8 px edge is left (owner, 12/8).
+        val graph = (if (effGraph.visibility == VISIBLE) effGraph else power.parent as View).layoutParams as LinearLayout.LayoutParams
+        page.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val slack = MeasureSpec.getSize(heightMeasureSpec) - page.measuredHeight
+        if (slack > 0) graph.height += slack
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
@@ -291,10 +297,10 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
         note.text = EnergyReports.problem.ifEmpty {
             (if (next?.incomplete == true) "Partial recording: gaps are not filled in. " else "") +
                 (if (kind == EnergyKind.CHARGE && next?.measuredAdded == false) "Energy added is estimated from power. " else "") +
-                    if (live) "Live: the last minute of this drive, every second. Tap Close in the bar below to close." else "Pinch to zoom, two fingers to pan, drag along the graph to inspect."
+                    if (live) "Live: this drive, its last 30 minutes once it's longer. Tap Close in the bar below to close." else "Pinch to zoom, two fingers to pan, drag along the graph to inspect."
         }
-        // Live: always the last minute; no tabs, whole-drive strip or Reset zoom.
-        if (live && next != null) { winA = max(0f, 1f - 60_000f / timeSpan()); winB = 1f }
+        // Live: the drive from its start, then its last 30 minutes; no tabs, whole-drive strip or Reset zoom.
+        if (live && next != null) { winA = liveStart(next.end - next.start); winB = 1f }
         header?.visibility = if (live) GONE else VISIBLE
         updateCharts()
         if (live) { strip.visibility = GONE; resetZoom.visibility = GONE }
@@ -309,7 +315,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
         val s = data.firstOrNull { it.active }?.let { a -> source().firstOrNull { it.id == a.id } }
         if (now - liveBuiltAt >= 1000) { liveBuiltAt = now; refresh(); return }
         if (s == null) return  // not recording yet: the once-a-second rebuild picks it up
-        chosen = s; winA = max(0f, 1f - 60_000f / timeSpan()); winB = 1f
+        chosen = s; winA = liveStart(s.end - s.start); winB = 1f
         summary.text = liveSummary(s); power.invalidate(); liveMeter.invalidate()
     }
 
@@ -1118,7 +1124,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             val kw = BridgeService.latestTruck.rateMw?.takeIf { it.isFinite() }?.div(1_000_000f)
             ink.text(c, "Live meter   ·   ${when { kw == null -> "no reading"; kw < 0 -> "charging the battery"; else -> "using power" }}",
                 px(26).toFloat(), px(38).toFloat(), 22f, MUTED)
-            val l = px(96).toFloat(); val r = width - px(96).toFloat(); val t = px(54).toFloat(); val b = height - px(18).toFloat()
+            val l = px(96).toFloat(); val r = width - px(96).toFloat(); val t = px(100).toFloat(); val b = height - px(34).toFloat()
             ink.well(c, l, t, r, b)
             val zero = l + (r - l) * liveMeterAt(0f)
             val at = kw?.let { l + (r - l) * liveMeterAt(it) } ?: zero
@@ -1135,8 +1141,8 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             ink.reset(WHITE); c.drawRect(zero - px(3) / 2f, t - px(4), zero + px(3) / 2f, b + px(4), paint)
             // This drive's peaks so far: a red tick at the most power, a green one at the most regen (owner, 12/8).
             val (peakRegen, peakPower) = livePeaks(chosen?.points.orEmpty().mapNotNull { it.kw } + listOfNotNull(kw))
-            peakRegen?.let { tick(c, it, GREEN, l, r, t, b) }
-            peakPower?.let { tick(c, it, RED, l, r, t, b) }
+            peakRegen?.let { tick(c, it, GREEN, l, r, t, b, zero) }
+            peakPower?.let { tick(c, it, RED, l, r, t, b, zero) }
             ink.text(c, "−250", l - px(14), b - px(8), 21f, MUTED, Paint.Align.RIGHT)
             ink.text(c, "+570", r + px(14), b - px(8), 21f, MUTED)
             contentDescription = (kw?.let { "Live meter, ${if (it < 0) "regen" else "power"} ${BarText.number(abs(it))} kilowatts" } ?: "Live meter, no reading") +
@@ -1144,20 +1150,17 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
                 (peakRegen?.let { ". Most regen ${BarText.number(-it)} kilowatts" } ?: "")
         }
 
-        /** A tick past the bars at [v] kW, its number on the unlit side (outside the peak), flipped in near an end. */
-        private fun tick(c: Canvas, v: Float, color: Int, l: Float, r: Float, t: Float, b: Float) {
+        /** A peak at [v] kW: a tick just above and just below the bars (never across them), its number on top, centered
+         *  on the tick but kept on its own side of zero and inside the meter (owner, 12/8). */
+        private fun tick(c: Canvas, v: Float, color: Int, l: Float, r: Float, t: Float, b: Float, zero: Float) {
             val x = l + (r - l) * liveMeterAt(v)
             ink.reset(color); paint.setShadowLayer(px(6).toFloat(), 0f, 0f, color)
-            c.drawRect(x - px(5) / 2f, t - px(8), x + px(5) / 2f, b + px(8), paint)
+            c.drawRect(x - px(5) / 2f, t - px(14), x + px(5) / 2f, t - px(2), paint)
+            c.drawRect(x - px(5) / 2f, b + px(2), x + px(5) / 2f, b + px(14), paint)
             val label = "${if (v < 0) "−" else "+"}${BarText.number(abs(v))} kW"
-            val room = ink.width(label, 26f) + px(14)
-            val outward = if (v < 0) x - room > l else x + room < r
-            val right = (v >= 0) == outward  // power reads to the right of its tick, regen to the left, unless at an end
-            val tx = if (right) x + px(12) else x - px(12); val ty = t + px(36)
-            ink.reset(0xE6000000.toInt(), Paint.Style.STROKE, px(6).toFloat())  // dark halo over the bars
-            paint.typeface = Fonts.of(context, Fonts.MEDIUM); paint.textSize = px(26).toFloat(); paint.textAlign = if (right) Paint.Align.LEFT else Paint.Align.RIGHT
-            c.drawText(label, tx, ty, paint)
-            ink.text(c, label, tx, ty, 26f, color, if (right) Paint.Align.LEFT else Paint.Align.RIGHT, weight = Fonts.MEDIUM)
+            val half = ink.width(label, 26f) / 2
+            val cx = if (v < 0) x.coerceIn(l + half, max(l + half, zero - px(8) - half)) else x.coerceIn(min(r - half, zero + px(8) + half), r - half)
+            ink.text(c, label, cx, t - px(22), 26f, color, Paint.Align.CENTER, weight = Fonts.MEDIUM)
         }
     }
 
@@ -1261,7 +1264,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
         const val GREEN = 0xFF72D65C.toInt()
         const val STRIP_H = 120
         /** Live drive's meter: half again the strip's height (owner, 12/8). */
-        const val LIVE_METER_H = STRIP_H * 3 / 2
+        const val LIVE_METER_H = STRIP_H * 2  // room for the peak numbers above the bars
         const val SPEED_GAP = 72  // room for the speed graph's title row
         const val SHORT_METERS = 160.9344  // 0.1 mi
         /** Pinching stops at 25 times. */
@@ -1276,6 +1279,10 @@ internal fun liveMeterAt(kw: Float): Float {
 }
 
 /** The live meter's peak ticks from this drive's kW readings: (most regen, below zero; most power, above zero), each null until there is one. */
+/** Live drive's graph starts at the drive's start and fills up to 30 minutes, then keeps the last 30 (owner, 12/8). */
+internal fun liveStart(spanMs: Long): Float = max(0f, 1f - LIVE_WINDOW_MS / spanMs.coerceAtLeast(1).toFloat())
+internal const val LIVE_WINDOW_MS = 30 * 60_000f
+
 internal fun livePeaks(kw: List<Float>): Pair<Float?, Float?> {
     val ok = kw.filter { it.isFinite() }
     return ok.filter { it < 0 }.minOrNull() to ok.filter { it > 0 }.maxOrNull()

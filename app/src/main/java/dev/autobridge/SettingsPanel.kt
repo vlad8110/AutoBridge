@@ -313,6 +313,7 @@ class SettingsPanel(
 
     /** Closes the EQ and the settings page under it, straight back to Android Auto. */
     fun closeAll() { eqPanel.close(); close() }
+    val eqOpen get() = visibility == VISIBLE && eqPanel.visibility == VISIBLE
 
     /** Straight to the equalizer from the truck bar; its gear and Android Auto buttons work as usual. */
     fun openEq() { open(); if (eqPanel.visibility != VISIBLE) openEqPage() }
@@ -553,11 +554,19 @@ class SettingsPanel(
                 c.restore()
                 return
             }
-            p.style = Paint.Style.FILL; p.color = if (running) AA_BLUE else AA_GREY; c.drawCircle(24 * u, 24 * u, 22 * u, p)
-            p.style = Paint.Style.STROKE; p.strokeWidth = 5 * u; p.color = if (running) WHITE else 0xFF9AA0A6.toInt()
-            c.drawPath(android.graphics.Path().apply { moveTo(14 * u, 33 * u); lineTo(24 * u, 13 * u); lineTo(34 * u, 33 * u) }, p)  // the "A" road arrow
+            drawAa(c, p, 24 * u, 24 * u, 22 * u, running)
         }
-        private companion object { const val AA_BLUE = 0xFF1A73E8.toInt(); const val AA_GREY = 0xFF3C4043.toInt() }
+        companion object {
+            private const val AA_BLUE = 0xFF1A73E8.toInt(); private const val AA_GREY = 0xFF3C4043.toInt()
+            /** The Android Auto button's badge, centered at [cx], [cy]: blue while it runs, grey when not. The truck bar's EQ tile draws the same one. */
+            fun drawAa(c: Canvas, p: Paint, cx: Float, cy: Float, radius: Float, running: Boolean) {
+                val u = radius / 22
+                p.shader = null; p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
+                p.style = Paint.Style.FILL; p.color = if (running) AA_BLUE else AA_GREY; c.drawCircle(cx, cy, radius, p)
+                p.style = Paint.Style.STROKE; p.strokeWidth = 5 * u; p.color = if (running) WHITE else 0xFF9AA0A6.toInt()
+                c.drawPath(android.graphics.Path().apply { moveTo(cx - 10 * u, cy + 9 * u); lineTo(cx, cy - 11 * u); lineTo(cx + 10 * u, cy + 9 * u) }, p)  // the "A" road arrow
+            }
+        }
     }
 
 }

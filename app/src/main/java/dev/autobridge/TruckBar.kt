@@ -81,8 +81,9 @@ object BarText {
         }
     }
 
-    /** Port status is an alert overlay, never a reason to switch the driving meter into charging mode. */
-    fun portAlert(t: Truck) = !t.charging && (t.portOpen == true || t.portConnected == true)
+    /** The charge port is open with no cable in and the truck isn't charging: close it. Plugged in (waiting for scheduled
+     *  charging, or full) is not an alert (owner, 12/8). Never a reason to switch the driving meter into charging mode. */
+    fun portAlert(t: Truck) = !t.charging && t.portOpen == true && t.portConnected != true
 
     enum class Temperature { COLD, NORMAL, HOT }
     fun temperature(c: Double?, fahrenheit: Boolean = false): Temperature {
@@ -130,6 +131,9 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
     private val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
     private var updatedAt = 0L
     private val sierra = !Settings.silverado(context)
+    /** When the open-port alert began; in Park it waits 15 s, the time it takes to plug the cable in (owner, 12/8). */
+    private var portOpenAt = 0L
+    private fun portShown() = BarText.portAlert(truck) && (truck.gear != 4 || SystemClock.uptimeMillis() - portOpenAt >= 15_000)
     private fun meterTaps() = truck.gear == 4 || meter.closes || sierra
     private fun reportKind() = if (truck.charging) EnergyKind.CHARGE else reports.lastOrNull()?.kind ?: EnergyKind.DRIVE
     private val tick = object : Runnable {
@@ -141,9 +145,9 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
                     Weather.refresh(context)
                     show(truck)
                     updatedAt = now
-                } else outside.invalidate()
+                } else { outside.invalidate(); if (truck.charging || BarText.portAlert(truck)) meter.invalidate() }
             }
-            if (live) postDelayed(this, if (BarText.portAlert(truck) || weather?.let { Weather.kind(it.code) in listOf("rain", "snow") } == true) 80L else 1000L)
+            if (live) postDelayed(this, if (truck.charging || BarText.portAlert(truck) || weather?.let { Weather.kind(it.code) in listOf("rain", "snow") } == true) 80L else 1000L)
         }
     }
 
@@ -155,12 +159,12 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
         range.setOnClickListener { BridgeService.instance?.showDriverMap() }
         outside.setOnClickListener { onWeather?.invoke() }
         eq.setOnClickListener { onEq?.invoke() }
-        eq.setOnLongClickListener { eq.home.also { if (it) onEqHold?.invoke() } }
+        eq.setOnLongClickListener { (eq.home && !eqOpen).also { if (it) onEqHold?.invoke() } }
         eq.isLongClickable = false  // only while it's the Android Auto button
         eq.accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
-                if (eq.home) info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                if (eq.home && !eqOpen) info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
                     android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, "Open equalizer"))
             }
         }
@@ -177,8 +181,9 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
         // Tiles sit on the bottom edge (just room for their outline); the space that was below them goes back to the screen above.
         val above = (h - unit) / 2; val below = (gap / 4).coerceAtLeast(2)
         row.setPadding(gap, above, gap, below)
-        // EQ as wide as the temperature; the two end tiles give up the difference, so the middle tile stays centered.
-        val small = (unit * 1.2f).roundToInt(); val big = (unit * 1.775f).roundToInt()
+        // EQ as wide as the temperature, both 25% narrower than before for the middle tile (owner, 12/8); the two end tiles
+        // give up the difference, so the middle tile stays centered.
+        val small = (unit * 1.2f * 0.75f).roundToInt(); val big = (unit * 1.775f).roundToInt()
         val widths = listOf(big, small, 0, small, big)  // gear and trip, EQ, meter, outside, range
         tiles.forEachIndexed { i, tile ->
             (tile.layoutParams as LinearLayout.LayoutParams).apply {
@@ -207,6 +212,7 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
     /** Optional snapshot inputs also let the Android rendering check exercise real views without a truck. */
     fun show(t: Truck, currentWeather: Weather.Sample? = Weather.forecast?.let { Weather.current(it) }, equalizerOn: Boolean = Equalizer.music.enabled, history: List<EnergySession> = historySource()) {
         truck = t; b = BarText.of(t, Truck.localeMiles()); weather = currentWeather; eqOn = equalizerOn
+        portOpenAt = if (!BarText.portAlert(t)) 0L else portOpenAt.takeIf { it != 0L } ?: SystemClock.uptimeMillis()
         reports = history
         meter.isClickable = meterTaps()
         val miles = t.miles ?: Truck.localeMiles()
@@ -218,7 +224,7 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
         range.contentDescription = "Range ${b.range} ${b.rangeUnit}, battery ${b.percent} percent. Shows the driver map"
         val c = temperature()
         outside.contentDescription = "${c?.let { "Outside ${Weather.temp(it, fahrenheit())} degrees ${if (fahrenheit()) "Fahrenheit" else "Celsius"}" } ?: "Outside temperature unavailable"}" +
-            "${if (BarText.portAlert(t)) ", charge port ${if (t.portConnected == true) "plugged in" else "open"}" else ""}. Opens Weather"
+            ". Opens Weather"
         eq.contentDescription = "Equalizer ${if (eqOn) "on" else "off"}. ${if (BridgeService.instance?.eqEditing == true) "Opens equalizer" else "Opens EQ presets"}"
         meter.contentDescription = when {
             t.charging -> "Charging, ${b.percent} percent, ${b.power} kilowatts, ${b.timeLeft} left, ${b.meterRight}, ${b.caption}"
@@ -229,22 +235,25 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
             else -> "Power ${b.power} kilowatts, ${b.caption}. ${if (sierra) "Tap for live drive" else "Display only"}"
         }
         if (meter.closes) meter.contentDescription = "Close the energy report"
+        if (portShown()) meter.contentDescription = "Charge port open. Please close the charge port. " + meter.contentDescription
         if (outside.closes) outside.contentDescription = "Close the weather"
-        if (eq.home) eq.contentDescription = "Android Auto: closes this and goes back to Android Auto. Hold for the equalizer"
+        if (eq.home) eq.contentDescription = "Android Auto: closes this and goes back to Android Auto" + if (eqOpen) "" else ". Hold for the equalizer"
         // Called on every truck event and each second: redraw only when something shown changed (animations drive themselves).
-        val shown = listOf(t, b, weather, eqOn, efficiency, distance, reports.lastOrNull(), meter.closes, outside.closes, eq.home)
+        val shown = listOf(t, b, weather, eqOn, efficiency, distance, reports.lastOrNull(), meter.closes, outside.closes, eq.home, eqOpen, portShown())
         if (shown != lastShown) { lastShown = shown; tiles.forEach { it.invalidate() } }
     }
     private var lastShown: List<Any?>? = null
 
     /** The tile that opened a card turns into that card's close button while it's up, and with any card up (settings and
      *  the EQ too) the EQ tile is the way back to Android Auto (owner, 12/8). */
-    fun cardsOpen(report: Boolean, weather: Boolean, settings: Boolean) {
+    fun cardsOpen(report: Boolean, weather: Boolean, settings: Boolean, eqShown: Boolean = false) {
         val home = report || weather || settings
-        if (meter.closes == report && outside.closes == weather && eq.home == home) return
-        meter.closes = report; outside.closes = weather; eq.home = home; eq.isLongClickable = home
+        if (meter.closes == report && outside.closes == weather && eq.home == home && eqOpen == eqShown) return
+        meter.closes = report; outside.closes = weather; eq.home = home; eqOpen = eqShown; eq.isLongClickable = home && !eqShown
         show(truck)
     }
+    /** The EQ page is up: the Android Auto tile drops "Hold for EQ" and its long press. */
+    private var eqOpen = false
 
     private fun temperature() = truck.outsideC?.toDouble()?.takeIf { it.isFinite() } ?: weather?.temp?.takeIf { it.isFinite() }
     private fun fahrenheit() = truck.fahrenheit ?: (java.util.Locale.getDefault().country == "US")
@@ -300,6 +309,7 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
             w = width / k
             c.save(); c.scale(k, k)
             if (part != Part.METER || closes) frame(c)
+            if (part == Part.METER && portShown()) { if (!closes) frame(c); drawPort(c); c.restore(); return }
             if (closes) { drawClose(c); c.restore(); return }
             when (part) {
                 Part.GEAR -> drawGear(c)
@@ -320,6 +330,18 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
             if (measured > maxWidth && measured > 0) p.textSize *= maxWidth / measured
             p.getTextBounds(s, 0, s.length, glyphBounds)
             c.drawText(s, cx, top + (height - glyphBounds.height()) / 2 - glyphBounds.top, p)
+        }
+
+        /** The open charge port takes over the middle tile: the port icon blinks, the words stay steady (owner, 12/8). */
+        private fun drawPort(c: Canvas) {
+            val lit = SystemClock.uptimeMillis() / 500 % 2 == 0L
+            line(if (lit) red else border, 5f); p.strokeJoin = Paint.Join.ROUND
+            // Open flap beside a socket with contact pins, distinct from a speaker.
+            path.reset(); path.moveTo(34f, 44f); path.lineTo(22f, 54f); path.lineTo(22f, 116f); path.lineTo(34f, 126f)
+            c.drawPath(path, p); rect(c, 44f, 56f, 96f, 114f, 12f)
+            fill(if (lit) red else border); c.drawCircle(58f, 74f, 4f, p); c.drawCircle(82f, 74f, 4f, p); c.drawCircle(70f, 98f, 4f, p)
+            text(c, "Port open", 120f, 82f, 40f, align = Paint.Align.LEFT, max = w - 140)
+            text(c, "Please close the charge port", 120f, 122f, 22f, MUTED, Paint.Align.LEFT, w - 140)
         }
 
         /** A down arrow (the card goes down) over "Close". */
@@ -366,6 +388,12 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
             val pct = truck.batteryPercent
             val color = if (pct != null && pct <= 15) red else if (pct != null && pct <= 30) AMBER else WHITE
             text(c, if (pct == null) "—" else "$pct%", split + (w - split) / 2, 101f, 40f, color, max = w - split - 18)
+            // A small folded map over the battery %: this tile opens the driver map (owner, 12/8).
+            val mx = split + (w - split) / 2; val my = 44f
+            line(MUTED, 2.5f); p.strokeJoin = Paint.Join.ROUND
+            path.reset(); path.moveTo(mx - 18, my - 10); path.lineTo(mx - 6, my - 14); path.lineTo(mx + 6, my - 10); path.lineTo(mx + 18, my - 14)
+            path.lineTo(mx + 18, my + 10); path.lineTo(mx + 6, my + 14); path.lineTo(mx - 6, my + 10); path.lineTo(mx - 18, my + 14); path.close()
+            c.drawPath(path, p); c.drawLine(mx - 6, my - 14, mx - 6, my + 10, p); c.drawLine(mx + 6, my - 10, mx + 6, my + 14, p)
         }
 
         private fun drawMeter(c: Canvas) {
@@ -377,11 +405,14 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
             line(border, 1.5f); rect(c, left - 3, top - 5, right + 3, bottom + 5, 5f)
             val from = if (b.drivingMeter) b.meterFrom else 0f
             val to = b.meterTo
+            // Charging: a green glow runs along the filled bars every 1.6 s, so it's obvious it's charging (owner, 12/8).
+            val sweep = if (truck.charging && !b.drivingMeter) SystemClock.uptimeMillis() % 1600L / 1600f * (to + 0.15f) else -1f
             for (i in 0 until n) {
                 val l = left + i * step + gap; val r = left + (i + 1) * step - gap
                 fill(gray); rect(c, l, top, r, bottom)
                 val fl = maxOf(l, left + from * (right - left)); val fr = minOf(r, left + to * (right - left))
-                if (fr > fl) { fill(if (b.drivingMeter) if (b.regenNow) green else red else WHITE); rect(c, fl, top, fr, bottom) }
+                val mid = ((l + r) / 2 - left) / (right - left)
+                if (fr > fl) { fill(if (b.drivingMeter) if (b.regenNow) green else red else if (mid in sweep - 0.15f..sweep) green else WHITE); rect(c, fl, top, fr, bottom) }
             }
             if (b.drivingMeter) {
                 val zero = left + (right - left) * BarText.METER_ZERO
@@ -447,7 +478,6 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
         }
 
         private fun drawWeather(c: Canvas) {
-            val alert = BarText.portAlert(truck)
             val celsius = temperature()
             val color = when (BarText.temperature(celsius, fahrenheit())) { BarText.Temperature.COLD -> BLUE; BarText.Temperature.HOT -> red; else -> WHITE }
             val now = SystemClock.uptimeMillis()
@@ -468,30 +498,20 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
                 path.lineTo(w * 0.58f, 26f); path.lineTo(w * 0.46f, 46f); c.drawPath(path, p)
             }
             c.restore()
-            val start = if (alert) 43f else 12f
+            val start = 12f
             val value = celsius?.let { Weather.temp(it, fahrenheit()).toString() } ?: "—"
             digits(c, value, start + (w - start - 36) / 2, 42f, 53f, w - start - 42, color)
             text(c, if (fahrenheit()) "°F" else "°C", w - 10, 62f, 26f, color, Paint.Align.RIGHT, 40f)  // top lined up with the digits' top
-            if (alert) {
-                val lit = now / 500 % 2 == 0L
-                line(if (lit) red else border, 2.5f)
-                // Open flap beside a socket with contact pins, distinct from a speaker.
-                path.reset(); path.moveTo(11f, 54f); path.lineTo(5f, 59f); path.lineTo(5f, 92f); path.lineTo(11f, 97f)
-                c.drawPath(path, p); rect(c, 16f, 60f, 42f, 91f, 7f)
-                c.drawCircle(23f, 69f, 2f, p); c.drawCircle(35f, 69f, 2f, p); c.drawCircle(29f, 82f, 2f, p)
-                text(c, if (truck.portConnected == true) "Plugged" else "Port open", w / 2, 134f, 18f, max = w - 18)
-            } else text(c, when { code in 95..99 -> "Storm"; kind == "rain" -> "Rain"; kind == "snow" -> "Snow"; else -> "Outside" }, w / 2, 134f, 19f, max = w - 18)
+            text(c, when { code in 95..99 -> "Storm"; kind == "rain" -> "Rain"; kind == "snow" -> "Snow"; else -> "Outside" }, w / 2, 134f, 19f, max = w - 18)
         }
 
-        /** Android Auto's round badge (blue while it runs) and "Hold for EQ"; no lamp, it means "EQ on" on this tile. */
+        /** The same Android Auto button as Settings (blue while it runs, grey when not), with "Hold for EQ" unless the EQ is
+         *  already open; no lamp, it means "EQ on" on this tile (owner, 12/8). */
         private fun drawHome(c: Canvas) {
             val running = BridgeService.instance?.video != null
-            val cx = w / 2
-            fill(if (running) 0xFF1A73E8.toInt() else 0xFF3C4043.toInt()); c.drawCircle(cx, 62f, 34f, p)
-            line(if (running) WHITE else MUTED, 7f); p.strokeJoin = Paint.Join.ROUND
-            path.reset(); path.moveTo(cx - 15, 76f); path.lineTo(cx, 46f); path.lineTo(cx + 15, 76f); c.drawPath(path, p)
-            c.drawLine(cx - 7, 65f, cx + 7, 65f, p)  // the crossbar: an A, not an up arrow beside Close's down arrow
-            text(c, "Hold for EQ", cx, 126f, 17f, MUTED, max = w - 18)
+            if (eqOpen) { SettingsPanel.GlyphView.drawAa(c, p, w / 2, 80f, 44f, running); return }
+            SettingsPanel.GlyphView.drawAa(c, p, w / 2, 62f, 36f, running)
+            text(c, "Hold for EQ", w / 2, 126f, 17f, MUTED, max = w - 18)
         }
 
         private fun drawEq(c: Canvas) {
