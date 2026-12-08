@@ -109,9 +109,11 @@ object BarText {
 class TruckBar(context: Context, private val historySource: () -> List<EnergySession> = EnergyReports::sessions) : FrameLayout(context) {
     var onWeather: (() -> Unit)? = null
     var onEq: (() -> Unit)? = null
+    /** Long press while the EQ tile is the Android Auto button: straight to the EQ. */
+    var onEqHold: (() -> Unit)? = null
     var onReport: ((EnergyKind) -> Unit)? = null
     private var reports = emptyList<EnergySession>()
-    private val barH = (minOf(resources.displayMetrics.heightPixels, resources.displayMetrics.widthPixels) * 0.14f).roundToInt() - 15
+    private val barH = height(context)
     private var truck = Truck()
     private var b = BarText.of(truck, Truck.localeMiles())
     private var weather: Weather.Sample? = null
@@ -127,6 +129,8 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
     private val tiles = listOf(gearTrip, eq, meter, outside, range)
     private val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
     private var updatedAt = 0L
+    private val sierra = !Settings.silverado(context)
+    private fun meterTaps() = truck.gear == 4 || meter.closes || sierra
     private fun reportKind() = if (truck.charging) EnergyKind.CHARGE else reports.lastOrNull()?.kind ?: EnergyKind.DRIVE
     private val tick = object : Runnable {
         override fun run() {
@@ -151,7 +155,17 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
         range.setOnClickListener { BridgeService.instance?.showDriverMap() }
         outside.setOnClickListener { onWeather?.invoke() }
         eq.setOnClickListener { onEq?.invoke() }
-        meter.setOnClickListener { if (truck.gear == 4) onReport?.invoke(reportKind()) }  // Park only; display only while driving
+        eq.setOnLongClickListener { eq.home.also { if (it) onEqHold?.invoke() } }
+        eq.isLongClickable = false  // only while it's the Android Auto button
+        eq.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                if (eq.home) info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                    android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, "Open equalizer"))
+            }
+        }
+        // Park: the reports; driving: live drive (Sierra; the Silverado look keeps it display only).
+        meter.setOnClickListener { if (meterTaps()) onReport?.invoke(reportKind()) }
         show(truck)
     }
 
@@ -194,7 +208,7 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
     fun show(t: Truck, currentWeather: Weather.Sample? = Weather.forecast?.let { Weather.current(it) }, equalizerOn: Boolean = Equalizer.music.enabled, history: List<EnergySession> = historySource()) {
         truck = t; b = BarText.of(t, Truck.localeMiles()); weather = currentWeather; eqOn = equalizerOn
         reports = history
-        meter.isClickable = t.gear == 4
+        meter.isClickable = meterTaps()
         val miles = t.miles ?: Truck.localeMiles()
         val trip = Trip.now; val meters = trip.meters(t.odometerKm)
         efficiency = Trip.perKwh(trip.usedWh, meters, miles)?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "—"
@@ -212,13 +226,25 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
                 if (s.kind == EnergyKind.CHARGE) "Last charge, ${energy(s.added)} kilowatt hours added. Tap for charging report."
                 else "Last drive, ${if (s.hasEnergy) energy(s.used) else "unknown"} kilowatt hours used, ${if (s.hasEnergy) energy(s.recovered) else "unknown"} kilowatt hours regen. Tap for drive report."
             } ?: "No drive history yet. Tap to open reports."
-            else -> "Power ${b.power} kilowatts, ${b.caption}. Display only"
+            else -> "Power ${b.power} kilowatts, ${b.caption}. ${if (sierra) "Tap for live drive" else "Display only"}"
         }
+        if (meter.closes) meter.contentDescription = "Close the energy report"
+        if (outside.closes) outside.contentDescription = "Close the weather"
+        if (eq.home) eq.contentDescription = "Android Auto: closes this and goes back to Android Auto. Hold for the equalizer"
         // Called on every truck event and each second: redraw only when something shown changed (animations drive themselves).
-        val shown = listOf(t, b, weather, eqOn, efficiency, distance, reports.lastOrNull())
+        val shown = listOf(t, b, weather, eqOn, efficiency, distance, reports.lastOrNull(), meter.closes, outside.closes, eq.home)
         if (shown != lastShown) { lastShown = shown; tiles.forEach { it.invalidate() } }
     }
     private var lastShown: List<Any?>? = null
+
+    /** The tile that opened a card turns into that card's close button while it's up, and with any card up (settings and
+     *  the EQ too) the EQ tile is the way back to Android Auto (owner, 12/8). */
+    fun cardsOpen(report: Boolean, weather: Boolean, settings: Boolean) {
+        val home = report || weather || settings
+        if (meter.closes == report && outside.closes == weather && eq.home == home) return
+        meter.closes = report; outside.closes = weather; eq.home = home; eq.isLongClickable = home
+        show(truck)
+    }
 
     private fun temperature() = truck.outsideC?.toDouble()?.takeIf { it.isFinite() } ?: weather?.temp?.takeIf { it.isFinite() }
     private fun fahrenheit() = truck.fahrenheit ?: (java.util.Locale.getDefault().country == "US")
@@ -236,7 +262,13 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
         private val border = 0xFF666B70.toInt()
         private val green = 0xFF72D65C.toInt()
 
+        /** Shows a down arrow and Close instead of its readout: the card it opened is up. */
+        var closes = false
+        /** EQ tile only: a card is up, so it's the Android Auto button (tap) with the EQ on a long press. */
+        var home = false
         init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES }
+        /** Dims under the finger, so a tap shows before the card does (no second tap that closes it again). */
+        override fun setPressed(pressed: Boolean) { super.setPressed(pressed); alpha = if (pressed) 0.55f else 1f }
         private fun line(color: Int, stroke: Float = 2f) {
             p.color = color; p.style = Paint.Style.STROKE; p.strokeWidth = stroke; p.strokeCap = Paint.Cap.ROUND; p.shader = null
         }
@@ -267,13 +299,14 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
             if (k <= 0) return
             w = width / k
             c.save(); c.scale(k, k)
-            if (part != Part.METER) frame(c)
+            if (part != Part.METER || closes) frame(c)
+            if (closes) { drawClose(c); c.restore(); return }
             when (part) {
                 Part.GEAR -> drawGear(c)
                 Part.RANGE -> drawRange(c)
                 Part.METER -> drawMeter(c)
                 Part.WEATHER -> drawWeather(c)
-                Part.EQ -> drawEq(c)
+                Part.EQ -> if (home) drawHome(c) else drawEq(c)
             }
             c.restore()
         }
@@ -287,6 +320,14 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
             if (measured > maxWidth && measured > 0) p.textSize *= maxWidth / measured
             p.getTextBounds(s, 0, s.length, glyphBounds)
             c.drawText(s, cx, top + (height - glyphBounds.height()) / 2 - glyphBounds.top, p)
+        }
+
+        /** A down arrow (the card goes down) over "Close". */
+        private fun drawClose(c: Canvas) {
+            val cx = w / 2
+            line(WHITE, 9f); p.strokeJoin = Paint.Join.ROUND
+            path.reset(); path.moveTo(cx - 30, 44f); path.lineTo(cx, 72f); path.lineTo(cx + 30, 44f); c.drawPath(path, p)
+            text(c, "Close", cx, 128f, 32f, max = w - 24)
         }
 
         private fun drawGear(c: Canvas) {
@@ -442,6 +483,17 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
             } else text(c, when { code in 95..99 -> "Storm"; kind == "rain" -> "Rain"; kind == "snow" -> "Snow"; else -> "Outside" }, w / 2, 134f, 19f, max = w - 18)
         }
 
+        /** Android Auto's round badge (blue while it runs) and "Hold for EQ"; no lamp, it means "EQ on" on this tile. */
+        private fun drawHome(c: Canvas) {
+            val running = BridgeService.instance?.video != null
+            val cx = w / 2
+            fill(if (running) 0xFF1A73E8.toInt() else 0xFF3C4043.toInt()); c.drawCircle(cx, 62f, 34f, p)
+            line(if (running) WHITE else MUTED, 7f); p.strokeJoin = Paint.Join.ROUND
+            path.reset(); path.moveTo(cx - 15, 76f); path.lineTo(cx, 46f); path.lineTo(cx + 15, 76f); c.drawPath(path, p)
+            c.drawLine(cx - 7, 65f, cx + 7, 65f, p)  // the crossbar: an A, not an up arrow beside Close's down arrow
+            text(c, "Hold for EQ", cx, 126f, 17f, MUTED, max = w - 18)
+        }
+
         private fun drawEq(c: Canvas) {
             val xs = floatArrayOf(w * 0.28f, w * 0.5f, w * 0.72f)
             val ys = floatArrayOf(77f, 44f, 61f)
@@ -456,6 +508,9 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
     }
 
     companion object {
+        /** The bar's height on this screen; cards that sit above it use it to fit. */
+        fun height(c: Context) = (minOf(c.resources.displayMetrics.heightPixels, c.resources.displayMetrics.widthPixels) * 0.14f).roundToInt() - 15
+
         /** Existing Settings pages use the same chamfer shape. */
         fun chamfer(fill: Int, stroke: Int, cut: Float): android.graphics.drawable.Drawable = Chamfer(fill, stroke, cut)
     }

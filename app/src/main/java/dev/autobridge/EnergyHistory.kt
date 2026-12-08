@@ -136,7 +136,7 @@ class EnergyHistory(initial: List<EnergySession> = emptyList()) {
 
     companion object {
         const val MAX_GAP_MS = 120_000L
-        /** Reports only: more than 5 minutes in Park starts a new drive (the trip readout keeps its own 10 minutes). */
+        /** Reports only: more than 5 minutes in Park starts a new drive (the trip readout keeps its own 2 minutes). */
         const val NEW_DRIVE_MS = 5 * 60_000L
         const val MAX_POINTS = 1200
         const val IDLE_MS = 600_000L

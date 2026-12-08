@@ -311,6 +311,9 @@ class SettingsPanel(
         if (locked() && eqPanel.visibility != VISIBLE) openEqPage()
     }
 
+    /** Closes the EQ and the settings page under it, straight back to Android Auto. */
+    fun closeAll() { eqPanel.close(); close() }
+
     /** Straight to the equalizer from the truck bar; its gear and Android Auto buttons work as usual. */
     fun openEq() { open(); if (eqPanel.visibility != VISIBLE) openEqPage() }
 

@@ -105,7 +105,7 @@ class EnergyHistoryTest {
         val h = EnergyHistory(); var now = start
         repeat(35) {
             h.record(drive, now); h.record(parked, now + 10_000)
-            now += Trip.NEW_TRIP_MS + 20_000
+            now += EnergyHistory.NEW_DRIVE_MS + 20_000
         }
         repeat(5) {
             h.record(charge, now); h.record(parked, now + 10_000)

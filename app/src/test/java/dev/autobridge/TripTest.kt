@@ -9,13 +9,35 @@ class TripTest {
 
     @Test fun shortStopInParkKeepsTheTrip() {
         val parked = Trip.gear(driving, park = true, now = 1, odoKm = 105f)
-        assertEquals(1L, Trip.gear(parked, park = true, now = 5 * min, odoKm = 105f).parkedAt)  // still the first Park time
-        assertEquals(driving, Trip.gear(parked, park = false, now = 9 * min, odoKm = 105f))
+        assertEquals(1L, Trip.gear(parked, park = true, now = 1 * min, odoKm = 105f).parkedAt)  // still the first Park time
+        assertEquals(driving, Trip.gear(parked, park = false, now = 2 * min + 1, odoKm = 105f))  // exactly 2 minutes: same trip
     }
 
-    @Test fun moreThanTenMinutesInParkStartsANewTripOnLeavingPark() {
+    @Test fun moreThanTwoMinutesInParkStartsANewTripOnLeavingPark() {
         val parked = Trip.gear(driving, park = true, now = 1, odoKm = 105f)
-        assertEquals(Trip.State(startKm = 105f), Trip.gear(parked, park = false, now = 11 * min, odoKm = 105f))
+        assertEquals(Trip.State(startKm = 105f), Trip.gear(parked, park = false, now = 2 * min + 2, odoKm = 105f))
+    }
+
+    @Test fun switchingTheTruckOffEndsTheTripEvenAfterAShortStop() {
+        val parked = Trip.gear(driving, park = true, now = 60 * min, odoKm = 105f)
+        val off = Trip.off(parked)
+        assertEquals(Trip.OFF, Trip.gear(off, park = true, now = 62 * min, odoKm = 105f).parkedAt)  // waking in Park keeps it off
+        assertEquals(Trip.State(startKm = 105f), Trip.gear(off, park = false, now = 63 * min, odoKm = 105f))
+    }
+
+    @Test fun switchedOffWithoutSeeingParkStillEndsTheTrip() {
+        assertEquals(Trip.State(startKm = 120f), Trip.gear(Trip.off(driving), park = false, now = 60 * min, odoKm = 120f))
+    }
+
+    @Test fun ignitionOffOrLockEndsTheTripOnAndStartDoNot() {
+        assertEquals(listOf(false, true, true, false, false, false, false), listOf(0, 1, 2, 3, 4, 5, null).map { Trip.isOff(it) })
+    }
+
+    @Test fun onlyANewBootCountEndsTheTrip() {
+        assertEquals(false, Trip.restarted(saved = null, boot = 7))  // first run after an update keeps the trip
+        assertEquals(false, Trip.restarted(saved = 7, boot = 7))     // AutoBridge restarted, head unit didn't
+        assertEquals(true, Trip.restarted(saved = 7, boot = 8))      // head unit restarted: truck was off
+        assertEquals(false, Trip.restarted(saved = 7, boot = -1))    // no boot count on this head unit
     }
 
     @Test fun restartingWhileDrivingKeepsTheTrip() {

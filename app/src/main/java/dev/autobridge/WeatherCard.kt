@@ -42,9 +42,14 @@ import kotlin.math.tan
  * and scaled to the screen.
  */
 class WeatherCard(c: Context) : FrameLayout(c) {
-    private val s = resources.displayMetrics.let { minOf(it.heightPixels / 986f, it.widthPixels / 1006f) }  // fits a portrait screen too; the Sierra's height decides
+    // Fits a portrait screen too; on the Sierra the height above the truck bar decides (the card sits above it, owner 12/7).
+    private val s = resources.displayMetrics.let {
+        val bar = if (Settings.silverado(c)) 0 else TruckBar.height(c)
+        minOf((it.heightPixels - bar) / 986f, it.widthPixels / 1006f)
+    }
     private fun px(v: Number) = (v.toFloat() * s).roundToInt()
     private var sel = 0
+    private val closeX by lazy { text(26, WHITE, Fonts.MEDIUM) }
     private var fahrenheit: Boolean? = null  // the truck's units until the driver picks
     private val f get() = fahrenheit ?: true
 
@@ -133,9 +138,10 @@ class WeatherCard(c: Context) : FrameLayout(c) {
             addView(hourly(), weight(12, vertical = true))
             addView(LinearLayout(context).apply {
                 // Close is a plain ✕ on the left, the driver's side of the Sierra's screen, in line with the days.
-                addView(text(26, WHITE, Fonts.MEDIUM).apply {
+                addView(closeX.apply {
                     text = "✕"; gravity = Gravity.CENTER; contentDescription = "Close"; background = box(0x26C62828, 12, RED)
                     setOnClickListener { close() }
+                    if (!Settings.silverado(context)) visibility = GONE  // Sierra: the truck bar's temperature tile closes it (owner, 12/8)
                 }, lp(58, -1))
                 tabs.forEach { t -> addView(t.view.apply { setOnClickListener { sel = tabs.indexOf(t); show() } }, weight(8)) }
             }, lp(-1, 58).apply { topMargin = px(12) })

@@ -1,0 +1,92 @@
+package dev.autobridge
+
+import android.app.Activity
+import android.content.Context
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** Each truck bar tile taps or holds only as meant, in every state (owner, 12/8). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w2012dp-h1680dp-mdpi")
+class TruckBarTilesTest {
+    private val parked = Truck(gear = 4, speedMs = 0f)
+    private val driving = Truck(gear = 8, speedMs = 20f, rateMw = 30_000_000f)
+    private val calls = mutableListOf<String>()
+    private lateinit var bar: TruckBar
+    private lateinit var meter: View
+    private lateinit var outside: View
+    private lateinit var eq: View
+
+    private fun setUp(make: String, truck: Truck) {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        activity.getSharedPreferences("autobridge", Context.MODE_PRIVATE).edit().clear().putString("make", make).commit()
+        bar = TruckBar(activity).apply {
+            onReport = { calls += "report" }; onWeather = { calls += "weather" }
+            onEq = { calls += "eq" }; onEqHold = { calls += "eqHold" }
+        }
+        // Tiles in bar order: gear/trip, EQ, meter, temperature, range.
+        val row = bar.getChildAt(0) as ViewGroup
+        eq = row.getChildAt(1); meter = row.getChildAt(2); outside = row.getChildAt(3)
+        bar.show(truck, null, false, emptyList())
+    }
+    @After fun tearDown() { BridgeService.latestTruck = Truck() }
+
+    private fun holdOffered(v: View) = v.createAccessibilityNodeInfo().actionList.any { it.id == AccessibilityNodeInfo.ACTION_LONG_CLICK }
+    private fun tapThenHold(v: View): List<String> { calls.clear(); v.performClick(); v.performLongClick(); return calls.toList() }
+
+    @Test fun nothingUpEveryTileOpensItsCardAndNoneHolds() {
+        setUp("GMC", parked)
+        assertEquals(listOf("report"), tapThenHold(meter))
+        assertEquals(listOf("weather"), tapThenHold(outside))
+        assertEquals(listOf("eq"), tapThenHold(eq))
+        for (t in listOf(meter, outside, eq)) { assertFalse(t.isLongClickable); assertFalse(holdOffered(t)) }
+    }
+
+    @Test fun theTileThatOpenedACardClosesItAndTellsTalkBack() {
+        setUp("GMC", parked)
+        bar.cardsOpen(report = true, weather = false, settings = false)
+        assertEquals(listOf("report"), tapThenHold(meter))  // MainActivity closes the open report on this
+        assertEquals("Close the energy report", meter.contentDescription)
+        bar.cardsOpen(report = false, weather = true, settings = false)
+        assertEquals(listOf("weather"), tapThenHold(outside))
+        assertEquals("Close the weather", outside.contentDescription)
+        assertFalse(meter.contentDescription.startsWith("Close"))
+    }
+
+    @Test fun withAnyCardUpTheEqTileIsAndroidAutoAndHoldOpensTheEq() {
+        setUp("GMC", parked)
+        for ((report, weather, settings) in listOf(Triple(true, false, false), Triple(false, true, false), Triple(false, false, true))) {
+            bar.cardsOpen(report, weather, settings)
+            assertTrue(eq.isLongClickable); assertTrue(holdOffered(eq))
+            assertTrue(eq.contentDescription.startsWith("Android Auto"))
+            assertEquals(listOf("eq", "eqHold"), tapThenHold(eq))
+        }
+        bar.cardsOpen(report = false, weather = false, settings = false)  // all closed: plain EQ again, no hold
+        assertFalse(eq.isLongClickable); assertFalse(holdOffered(eq))
+        assertEquals(listOf("eq"), tapThenHold(eq))
+    }
+
+    @Test fun drivingTheSierraMeterOpensLiveDrive() {
+        setUp("GMC", driving)
+        assertTrue(meter.isClickable)
+        assertEquals(listOf("report"), tapThenHold(meter))
+        assertTrue(meter.contentDescription.endsWith("Tap for live drive"))
+    }
+
+    @Test fun drivingTheSilveradoMeterIsDisplayOnly() {
+        setUp("Chevrolet", driving)
+        assertFalse(meter.isClickable)
+        assertEquals(emptyList<String>(), tapThenHold(meter))
+        assertTrue(meter.contentDescription.endsWith("Display only"))
+    }
+}
