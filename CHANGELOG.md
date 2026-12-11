@@ -3,6 +3,18 @@
 What changed in each AutoBridge version since the project went public (November 23, 2026).
 The truck app comes from the Play Store test. The phone app is on the [Releases](https://github.com/vlad8110/AutoBridge/releases) page; this link always downloads the newest one: https://github.com/vlad8110/AutoBridge/releases/latest/download/AutoBridge-Phone.apk
 
+## 0.8.33 (December 11, 2026, truck app and phone app)
+Update the truck app from the Play Store test. The phone app has no changes besides its version number; 0.8.30 and newer still work. Pairings and saved hotspots are kept. From the Dev AutoBridge test builds 0.8.72-0.8.81: 0.8.72-0.8.75 are truck-tested; dog mode, live drive turning into the report in Park and the new weather card spacing are not yet.
+- Dog mode (Sierra): in Park, hold the P tile for a sign in the window while a dog waits, with your return time and an optional phone number. It turns red when you're late or the truck reports it switched off. It is only a sign: AutoBridge can't run the climate or read the cabin temperature, and the truck may shut itself off.
+- Efficiency tab (Sierra): mi/kWh per drive, a trend over up to 5 drives, the average, and mi/kWh by outside temperature. Older saved drives still load.
+- Live drive (Sierra): tap the meter while driving for this drive's graph and a live meter with peak power and regen. Shifting to Park turns it into that drive's report.
+- Truck bar (Sierra): cards open above the bar, one at a time, and the tile that opened a card closes it. With a card open the EQ tile goes back to Android Auto (hold for the EQ). The temperature and EQ tiles are narrower.
+- Charge port alert (Sierra): the middle tile says when the port is open with no cable, after 15 seconds in Park or at once while driving.
+- Trips restart after more than 2 minutes in Park, or when the truck is switched off.
+- Weather card (Sierra): the hours take only the height they need.
+- The screen is rebuilt when its size changes, so the truck bar and cards can't stay stretched (every vehicle).
+- Logs note when Android Auto restarts or stops its video, sends new video settings, or asks for the screen.
+
 ## 0.8.32 (December 7, 2026, truck app and phone app)
 Update the truck app from the Play Store test. AutoBridge Phone 0.8.32 is recommended (link above); 0.8.30 and 0.8.31 still work with it. Older pairings and saved hotspots are kept.
 - Drive report (Sierra): speed has its own graph under power and regen, on the same time line, with its own scale, the dashed average speed and the Avg and Peak chips. Charge reports and Silverado keep the combined graph.

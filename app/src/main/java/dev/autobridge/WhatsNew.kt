@@ -26,6 +26,20 @@ object WhatsNew {
 
     /** Newest first; add each release at the top. Only the first two are shown, so older ones can go. */
     private val releases = listOf(
+        Release(83, "0.8.33", listOf(
+            Item(Gm.Icon.STATUS, "Dog mode sign",
+                "In Park, hold the P tile for a message to people walking by. It's only a sign: it can't run or check the climate, and the truck may shut off. Tap Close to end it.", gm = false),
+            Item(Gm.Icon.BATTERY, "Efficiency tab",
+                "The report now shows mi/kWh for each drive, your trend and average, and how outside temperature changes it.", gm = false),
+            Item(Gm.Icon.CLOCK, "Live drive",
+                "While driving, tap the middle of the truck bar for this drive's power graph. Shift to Park and it becomes the drive's report.", gm = false),
+            Item(Gm.Icon.AA, "Cards open above the truck bar",
+                "Tap the same tile again to close a card. With a card open, the EQ tile goes back to Android Auto; hold it for the EQ.", gm = false),
+            Item(Gm.Icon.POWER, "Charge port left open",
+                "The truck bar tells you when the charge port is open with no cable in.", gm = false),
+            Item(Gm.Icon.GEAR, "Right size after a restart",
+                "If the screen size changes, AutoBridge redraws itself, so nothing stays thin or stretched."),
+        )),
         Release(82, "0.8.32", listOf(
             Item(Gm.Icon.BATTERY, "Speed gets its own graph",
                 "In the drive report, speed now sits in its own graph under power and regen, with the average speed as a dashed line.", gm = false),
