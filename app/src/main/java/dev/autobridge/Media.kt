@@ -126,7 +126,11 @@ class VideoDecoder(private val mime: String, private val width: Int, private val
     fun frame(data: ByteArray, timestampUs: Long) = handler.post {
         val types = nalTypes(data, hevc)  // one scan per frame, up to 60 a second
         val isConfig = isConfig(types, hevc)
-        if (isConfig) config = data
+        if (isConfig) {
+            // A changed SPS/PPS mid-session means Android Auto restarted its encoder (e.g. the phone folded).
+            if (config?.contentEquals(data) == false) Log.i(TAG, "${if (keepWhileHidden) "driver" else "main"} video: new video settings from the phone")
+            config = data
+        }
         framesIn++
         if (codec == null) return@post
         val key = hasKeyFrame(types, hevc)

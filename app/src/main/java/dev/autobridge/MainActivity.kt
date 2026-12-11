@@ -67,18 +67,33 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         surface = SurfaceView(this).apply { holder.addCallback(this@MainActivity) }
         settingsPanel = SettingsPanel(this, editWifi = ::editWifi, toast = ::show, onShapeChanged = ::shapeChanged, onExit = ::exitApp)
         // The truck's data in a black strip under Android Auto (always shown).
-        truckBar = TruckBar(this).apply { onEq = { settingsPanel.openEq() } }
+        // Each tile opens its card, and closes it again while it's up; one card at a time.
+        truckBar = TruckBar(this).apply {
+            // EQ while Android Auto shows; with any card up it's the Android Auto button, and a long press goes to the EQ.
+            onEq = {
+                val home = energyReport.close() or weatherCard.close() or (settingsPanel.visibility == View.VISIBLE)
+                if (home) settingsPanel.closeAll() else settingsPanel.openEq()
+            }
+            onEqHold = { energyReport.close(); weatherCard.close(); settingsPanel.openEq() }
+        }
         weatherCard = WeatherCard(this)
         energyReport = EnergyReport(this)
-        truckBar.onReport = { energyReport.open(it) }
-        truckBar.onWeather = { weatherCard.open(BridgeService.latestTruck) }
+        // One card at a time: the bar stays live under them, so a tap swaps cards instead of opening one behind another.
+        truckBar.onReport = {
+            if (!energyReport.close()) {
+                weatherCard.close(); settingsPanel.closeAll()
+                if (BridgeService.latestTruck.gear == 4) energyReport.open(it) else energyReport.openLive()
+            }
+        }
+        truckBar.onWeather = { if (!weatherCard.close()) { energyReport.close(); settingsPanel.closeAll(); weatherCard.open(BridgeService.latestTruck) } }
         // While Android Auto comes up: the phone, the truck and one rolling step card, with the status lines underneath.
         panel = StartScreen(this, onSettings = { settingsPanel.open() },
             onLog = { BridgeService.instance?.let { it.sendLogs("startup"); Unit } ?: show("AutoBridge isn't running yet") },
             onRetry = { BridgeService.instance?.retry() ?: show("AutoBridge isn't running yet") })
         panel.covered = { settingsPanel.visibility == View.VISIBLE }
         settingsPanel.onClosed = { panel.uncovered() }
-        // Sierra: Settings and EQ both stop above the live truck bar.
+        // Sierra: settings, the EQ, the weather card and the reports stop at the truck bar's top, so the bar stays live
+        // under them (owner, 12/5 and 12/7).
         truckBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitSettings() }
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -102,11 +117,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 addView(truckBar)
             })
             addView(settingsPanel, FrameLayout.LayoutParams(-1, -1))
-            addView(weatherCard, FrameLayout.LayoutParams(-1, -1))  // over everything, the truck bar too
+            addView(weatherCard, FrameLayout.LayoutParams(-1, -1))
             addView(energyReport, FrameLayout.LayoutParams(-1, -1))
         })
         root.setOnTouchListener(::onTouch)
         if (Settings.silverado(this)) useCurvedEdge()
+        // A card opening or closing lays the screen out again: the bar's tiles follow (open card = its close button).
+        screen.viewTreeObserver.addOnGlobalLayoutListener {
+            truckBar.cardsOpen(energyReport.visibility == View.VISIBLE, weatherCard.visibility == View.VISIBLE, settingsPanel.visibility == View.VISIBLE, settingsPanel.eqOpen)
+        }
         askPermissionsThenStart()
     }
 
@@ -232,11 +251,14 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     /** Shows or hides the bar per the setting; only between connections, so Android Auto's shape stays right. */
     private fun applyBar() { truckBar.visibility = if (Settings(this).barEnabled) View.VISIBLE else View.GONE; showDot(); fitSettings() }
 
-    /** Settings end above the truck bar while it shows (Sierra); the Silverado look keeps them full screen. */
+    /** Settings, weather and the reports end above the truck bar while it shows (Sierra); the Silverado look keeps
+     *  them full screen. */
     private fun fitSettings() {
-        val lp = settingsPanel.layoutParams as? FrameLayout.LayoutParams ?: return
         val m = if (truckBar.visibility == View.VISIBLE && !Settings.silverado(this)) truckBar.height else 0
-        if (lp.bottomMargin != m) { lp.bottomMargin = m; settingsPanel.requestLayout() }
+        for (v in listOf(settingsPanel, weatherCard, energyReport)) {
+            val lp = v.layoutParams as? FrameLayout.LayoutParams ?: continue
+            if (lp.bottomMargin != m) { lp.bottomMargin = m; v.requestLayout() }
+        }
     }
 
     /** Whenever Android Auto is on screen, whatever the bars: settings are one tap away without a restart. */

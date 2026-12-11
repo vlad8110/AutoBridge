@@ -849,6 +849,7 @@ class BridgeService : Service() {
                         if (g != null) Trip.update(save = true) { Trip.gear(it, g == 0x4, System.currentTimeMillis(), truck.odometerKm) }
                     }.let { truck.copy(gear = it) }
                     VehiclePropertyIds.PARKING_BRAKE_ON -> truck.copy(parkingBrake = x as? Boolean)
+                    VehiclePropertyIds.IGNITION_STATE -> truck.also { if (Trip.isOff(x as? Int)) Trip.update(save = true, Trip::off) }
                     // This trip's energy: what left the battery, by the truck's own kWh reading (matches GM's Current Trip).
                     VehiclePropertyIds.EV_BATTERY_LEVEL -> (x as? Float).also { wh ->
                         Trip.update { Trip.battery(it, truck.batteryWh, wh, truck.charging) }
@@ -905,7 +906,8 @@ class BridgeService : Service() {
         val ids = AA_PROPS + listOf(VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE, VehiclePropertyIds.EV_CHARGE_STATE,
             VehiclePropertyIds.EV_CHARGE_TIME_REMAINING, VehiclePropertyIds.EV_CHARGE_PERCENT_LIMIT, VehiclePropertyIds.EV_CHARGE_CURRENT_DRAW_LIMIT,
             VehiclePropertyIds.EV_CHARGE_PORT_OPEN, VehiclePropertyIds.EV_CHARGE_PORT_CONNECTED, VehiclePropertyIds.EV_REGENERATIVE_BRAKING_STATE,
-            VehiclePropertyIds.PERF_ODOMETER, VehiclePropertyIds.ENV_OUTSIDE_TEMPERATURE, VehiclePropertyIds.HVAC_TEMPERATURE_DISPLAY_UNITS)
+            VehiclePropertyIds.PERF_ODOMETER, VehiclePropertyIds.ENV_OUTSIDE_TEMPERATURE, VehiclePropertyIds.HVAC_TEMPERATURE_DISPLAY_UNITS,
+            VehiclePropertyIds.IGNITION_STATE)
         // After a wake, read every property off the main thread, then apply them on main like normal callbacks.
         refreshTruck = {
             val batch = truckRefreshOrder.begin(ids) // capture before reading, not after a newer callback can arrive

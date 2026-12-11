@@ -54,6 +54,13 @@ class BarTextTest {
         assertEquals(false, BarText.portAlert(charging))
     }
 
+    @Test fun pluggedInButNotChargingIsNotAPortAlert() {
+        // 11/30: plugged in all evening waiting for scheduled charging, then full overnight: no "close the port" then.
+        assertEquals(false, BarText.portAlert(charging.copy(chargeState = 3, rateMw = 0f, portConnected = true, portOpen = true)))
+        assertEquals(false, BarText.portAlert(charging.copy(chargeState = 2, rateMw = 0f, portConnected = true, portOpen = true)))
+        assertEquals(true, BarText.portAlert(charging.copy(chargeState = 3, rateMw = 0f, portConnected = false, portOpen = true)))  // cable out, flap open
+    }
+
     @Test fun missingValuesShowADash() {
         val b = BarText.of(Truck(), localeMiles = false)
         assertEquals("—", b.percent); assertEquals("—", b.gear); assertEquals("—", b.range); assertEquals("km", b.rangeUnit)
