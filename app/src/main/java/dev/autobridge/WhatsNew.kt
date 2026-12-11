@@ -4,6 +4,7 @@ import android.app.Dialog
 import android.content.Context
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.text.Html
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -19,13 +20,21 @@ object WhatsNew {
     private val PHONE: String? = Wireless.PHONE_NEEDED
     private const val PHONE_WHY = "It tells the truck its version, so Settings can show both and whether they're the right pair."
 
-    /** [gm]: null for every car, true for the GM look (Silverado) only, false for the Sierra look only. */
-    private class Item(val icon: Gm.Icon, val title: String, val body: String, val gm: Boolean? = null)
+    /** [gm]: null for every car, true for the GM look (Silverado) only, false for the Sierra look only.
+     *  [loud]: a warning in big bold letters; its body may use <b>. */
+    private class Item(val icon: Gm.Icon, val title: String, val body: String, val gm: Boolean? = null, val loud: Boolean = false)
 
     private class Release(val code: Long, val name: String, val items: List<Item>)
 
     /** Newest first; add each release at the top. Only the first two are shown, so older ones can go. */
     private val releases = listOf(
+        Release(84, "0.8.34", listOf(
+            Item(Gm.Icon.STATUS, "ENERGY, REGEN AND EFFICIENCY DO NOT MATCH GM'S NUMBERS RIGHT NOW",
+                "<b>I'm testing how to close the gap. Until then, use GM's screen as the official number.</b><br><br>" +
+                    "<b>GM:</b> the truck's own average for your current trip.<br><br>" +
+                    "<b>AutoBridge:</b> adds up the battery power the truck shares with apps. It comes in whole kW, so small amounts get missed.",
+                gm = false, loud = true),
+        )),
         Release(83, "0.8.33", listOf(
             Item(Gm.Icon.STATUS, "Dog mode sign",
                 "In Park, hold the P tile for a message to people walking by. It's only a sign: it can't run or check the climate, and the truck may shut off. Tap Close to end it.", gm = false),
@@ -120,7 +129,7 @@ object WhatsNew {
         if (p.getLong("seen", 0) >= version) return
         val gm = Settings.silverado(c)
         fun mine(list: List<Item>) = list.filter { it.gm == null || it.gm == gm }
-        val sections = if (version == releases.first().code) releases.take(2).map { it.name to mine(it.items) }.filter { it.second.isNotEmpty() } else emptyList()
+        val sections = if (version == releases.first().code && mine(releases.first().items).isNotEmpty()) releases.take(2).map { it.name to mine(it.items) }.filter { it.second.isNotEmpty() } else emptyList()
         val seen = { p.edit().putLong("seen", version).apply() }
         if (sections.isEmpty()) return seen()
         android.util.Log.i("AutoBridge", "What's new ${releases.first().name} shown (${sections.joinToString { it.first }})")
@@ -154,8 +163,8 @@ object WhatsNew {
                 addView(Gm.IconView(c, item.icon), LinearLayout.LayoutParams(px(120), px(120)).apply { marginEnd = px(40) })
                 addView(LinearLayout(c).apply {
                     orientation = LinearLayout.VERTICAL
-                    addView(text(46f, white).apply { text = item.title })
-                    addView(text(34f, dim).apply { text = item.body }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
+                    addView(text(if (item.loud) 64f else 46f, if (item.loud) AMBER else white).apply { text = item.title; if (item.loud) typeface = Fonts.of(c, Fonts.BOLD) })
+                    addView(text(if (item.loud) 38f else 34f, if (item.loud) white else dim).apply { text = if (item.loud) Html.fromHtml(item.body, Html.FROM_HTML_MODE_LEGACY) else item.body }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
                 }, LinearLayout.LayoutParams(0, -2, 1f))
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(56) })
             first.forEach(::row)

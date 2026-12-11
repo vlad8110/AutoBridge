@@ -3,6 +3,30 @@
 What changed in each AutoBridge version since the project went public (November 23, 2026).
 The truck app comes from the Play Store test. The phone app is on the [Releases](https://github.com/vlad8110/AutoBridge/releases) page; this link always downloads the newest one: https://github.com/vlad8110/AutoBridge/releases/latest/download/AutoBridge-Phone.apk
 
+## 0.8.34 (December 11, 2026, truck app and phone app)
+### ⚠️ ENERGY, REGEN AND EFFICIENCY DO NOT MATCH GM'S NUMBERS RIGHT NOW
+**I'm testing how to close the gap. Until then, use GM's screen as the official number.**
+
+**How GM reports it**
+- Current Trip shows the average mi/kWh for the trip. It starts over when the truck is turned off or restarted.
+- GM's energy screen covers driving, accessories, climate and battery conditioning.
+- GM describes regen as miles gained from braking and One-Pedal Driving.
+- I haven't found GM's exact formula, so I can't copy it.
+
+**How AutoBridge's reports calculate it**
+- **Energy used:** power leaving the battery × time, added up over the drive.
+- **Regen:** power going back into the battery × time, shown in kWh.
+- **Efficiency:** miles ÷ (energy used − regen).
+
+**Why they differ**
+- The truck gives apps power in whole kW, so small changes are lost.
+- Drives can start and end at different times. The report starts a new drive after more than 5 minutes in Park.
+- The trip number on the truck bar uses the battery's own kWh reading, so it can differ from the report too.
+
+**What I'm doing:** comparing the same drives on both screens.
+
+**In this update:** the Sierra shows this note once, in Park. Nothing else changes: the calculations, the phone app, pairings and saved hotspots are the same as 0.8.33. Phone app 0.8.30 and newer still work.
+
 ## 0.8.33 (December 11, 2026, truck app and phone app)
 Update the truck app from the Play Store test. The phone app has no changes besides its version number; 0.8.30 and newer still work. Pairings and saved hotspots are kept. From the Dev AutoBridge test builds 0.8.72-0.8.81: 0.8.72-0.8.75 are truck-tested; dog mode, live drive turning into the report in Park and the new weather card spacing are not yet.
 - Dog mode (Sierra): in Park, hold the P tile for a sign in the window while a dog waits, with your return time and an optional phone number. It turns red when you're late or the truck reports it switched off. It is only a sign: AutoBridge can't run the climate or read the cabin temperature, and the truck may shut itself off.
