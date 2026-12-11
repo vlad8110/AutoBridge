@@ -104,6 +104,15 @@ class TruckBarTilesTest {
         assertFalse(outside.contentDescription.contains("port"))  // never on the temperature tile
     }
 
+    @Test fun portOpenWithTheGearNotKnownYetWaitsLikePark() {
+        val open = Truck(portOpen = true, portConnected = false)  // just started: no gear reading yet
+        setUp("GMC", open)
+        assertFalse(meter.contentDescription.startsWith("Charge port open"))
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(15))
+        bar.show(open, null, false, emptyList())
+        assertTrue(meter.contentDescription.startsWith("Charge port open"))
+    }
+
     @Test fun drivingTheSierraMeterOpensLiveDrive() {
         setUp("GMC", driving)
         assertTrue(meter.isClickable)

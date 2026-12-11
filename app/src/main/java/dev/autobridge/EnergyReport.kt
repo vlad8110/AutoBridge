@@ -87,7 +87,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
     private var chosen: EnergySession? = null
     private var cursor: Long? = null
     private var header: View? = null  // Sierra's ✕ and tabs row, hidden in live drive
-    /** Live drive (Sierra, while driving): this drive's row and its last minute, every second (owner, 12/8). */
+    /** Live drive (Sierra, while driving): this drive's row and its graph (up to the last 30 minutes), every second (owner, 12/8). */
     private var live = false
 
     init {
@@ -182,14 +182,21 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
         visibility = VISIBLE; refresh()
     }
     fun close(): Boolean = (visibility == VISIBLE).also { if (it) visibility = GONE }
-    /** The meter tapped while driving: live drive, until the meter is tapped again or the truck goes into Park. */
+    /** The meter tapped while driving: live drive, until the meter is tapped again. Park turns it into this drive's report. */
     fun openLive() {
         if (!sierra || BridgeService.latestTruck.gear == 4) return
         live = true; kind = EnergyKind.DRIVE; efficiency = false; soc = false; cursor = null; drivePage = 0
         visibility = VISIBLE; refresh()
     }
     fun truck(t: Truck) {
-        if (live) { if (t.gear == 4) close() else if (visibility == VISIBLE) liveTick(); return }
+        if (live) {
+            if (visibility != VISIBLE) return
+            if (t.gear != 4) { liveTick(); return }
+            // Park: this drive's report takes live drive's place (owner, 12/11). One too short to be listed just closes, or an older drive would show.
+            val drive = source().firstOrNull { it.id == chosen?.id }
+            if (drive != null && !short(drive.copy(active = false))) open(EnergyKind.DRIVE) else close()
+            return
+        }
         if (t.gear != 4) close()
         else if (visibility == VISIBLE && listed() != data) refresh()
     }
@@ -211,7 +218,8 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
         val name = when (at(s.start).toLocalDate()) { today -> "Today"; today.minusDays(1) -> "Yesterday"; else -> clock(s.start, "MMM d") }
         return name + (if (name == "Today" || withTime) " ${clock(s.start)}" else "") + if (s.active) " · recording" else ""
     }
-    private fun recovery(s: EnergySession) = if (s.hasEnergy && s.used > 0) "${(s.recovered / s.used * 100).roundToInt()}% recovered" else "Recovery —"
+    // Under 0.1 kWh used (pulling out downhill) the share would read silly, like 500%.
+    private fun recovery(s: EnergySession) = if (s.hasEnergy && s.used >= .1) "${(s.recovered / s.used * 100).roundToInt()}% recovered" else "Recovery —"
     private fun distance(s: EnergySession) = if (s.startOdo == null && s.speedMs == 0L) "Distance —" else "${one(s.meters / if (miles()) 1609.344 else 1000.0)} ${if (miles()) "mi" else "km"}"
     private fun energy(s: EnergySession, n: Double) = if (s.hasEnergy) one(n) else "—"
     private fun previousCharge() = if (kind == EnergyKind.CHARGE) data.getOrNull(data.indexOfFirst { it.id == selectedId } + 1) else null
@@ -319,16 +327,8 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
         summary.text = liveSummary(s); power.invalidate(); liveMeter.invalidate()
     }
 
-    /** "Now | Regen 48 kW | 17% recovered | Peak 71 mph · Avg 41 mph", the live kW green for regen, red for power. */
-    private fun liveSummary(s: EnergySession): CharSequence {
-        val kw = BridgeService.latestTruck.rateMw?.takeIf { it.isFinite() }?.div(1_000_000f)
-        val now = kw?.let { if (it < 0) "Regen ${BarText.number(-it)} kW" else "Power ${BarText.number(it)} kW" } ?: "Power —"
-        val text = "Now   |   $now   |   ${recovery(s)}   |   Peak ${mph(s.peakSpeed)} · Avg ${mph(s.avgSpeed)}"
-        return android.text.SpannableString(text).apply {
-            val at = text.indexOf(now)
-            if (kw != null) setSpan(android.text.style.ForegroundColorSpan(if (kw < 0) GREEN else RED), at, at + now.length, 0)
-        }
-    }
+    /** "17% recovered | Peak 71 mph · Avg 41 mph": the live kW is the big number above the graph, so it isn't repeated here (owner, 12/9). */
+    private fun liveSummary(s: EnergySession): CharSequence = "${recovery(s)}   |   Peak ${mph(s.peakSpeed)} · Avg ${mph(s.avgSpeed)}"
 
     private fun tableRow(values: List<String>, selected: Boolean? = null, click: (() -> Unit)? = null) {
         val weights = floatArrayOf(1.3f, .85f, .7f, 1f, .85f, .9f, .85f, .85f, 1f)
@@ -522,7 +522,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             if (measured > maxWidth && measured > 0) paint.textSize *= maxWidth / measured
             c.drawText(text, x, y, paint); paint.typeface = Fonts.of(context)
         }
-        fun width(text: String, size: Float) = paint.run { textSize = px(size).toFloat(); measureText(text) }
+        fun width(text: String, size: Float, weight: Int = Fonts.REGULAR) = paint.run { typeface = Fonts.of(context, weight); textSize = px(size).toFloat(); measureText(text).also { typeface = Fonts.of(context) } }
         /** A raised card: soft drop shadow, lit top edge. */
         fun card(c: Canvas, l: Float, t: Float, r: Float, b: Float, radius: Float = px(18).toFloat(), fill: Int = 0xFF15181B.toInt()) {
             box.set(l, t, r, b)
@@ -684,7 +684,8 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
 
         private fun legend(c: Canvas, charging: Boolean, previous: Boolean, start: Float, base: Float = px(46).toFloat(), speedRow: Boolean = false) {
             var x = start
-            val limit = width - px(if (charging) 360 else 30)  // the Battery % | Time switch sits at the right while charging
+            // The Battery % | Time switch sits at the right while charging; live drive's kW number sits there while driving.
+            val limit = if (live && !speedRow) right - ink.width("+888 kW", LIVE_NOW, Fonts.MEDIUM) - px(40) else (width - px(if (charging) 360 else 30)).toFloat()
             fun item(name: String, mark: (Float) -> Unit) {
                 val end = x + px(52) + ink.width(name, 22f)
                 if (end > limit) { x = Float.MAX_VALUE / 2; return }
@@ -745,18 +746,19 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             }
         }
 
+        // The dot sits on the highest plotted point; the chip's number is the session's own peak, which saw every reading (like the summary).
         private fun callouts(c: Canvas, s: EnergySession, prev: EnergySession?, y: (Float) -> Float, sy: (Float) -> Float) {
             fun inside(x: Float) = x in left..right
             if (kind == EnergyKind.DRIVE) {
                 s.avgSpeed?.let { avg -> ink.chip(c, "Avg ${mph(avg)}", right - px(110), sy(avg * speedFactor()) - px(10), left, right) }
                 s.points.filter { speedOf(it) != null }.maxByOrNull { speedOf(it)!! }?.let { p ->
                     val xx = xOf(p) ?: return@let
-                    if (inside(xx)) { val yy = sy(speedOf(p)!!); ink.dot(c, xx, yy); ink.chip(c, "Peak ${mph(p.speed)}", xx, yy - px(16), left, right) }
+                    if (inside(xx)) { val yy = sy(speedOf(p)!!); ink.dot(c, xx, yy); ink.chip(c, "Peak ${mph(s.peakSpeed ?: p.speed)}", xx, yy - px(16), left, right) }
                 }
                 return
             }
             val peak = s.points.filter { kw(it) != null }.maxByOrNull { kw(it)!! }
-            peak?.let { p -> xOf(p)?.takeIf(::inside)?.let { xx -> val yy = y(kw(p)!!); ink.dot(c, xx, yy); ink.chip(c, "Peak ${BarText.number(kw(p)!!)} kW", xx + px(90), yy - px(18), left, right) } }
+            peak?.let { p -> xOf(p)?.takeIf(::inside)?.let { xx -> val yy = y(kw(p)!!); ink.dot(c, xx, yy); ink.chip(c, "Peak ${BarText.number(s.peakKw ?: kw(p)!!)} kW", xx + px(90), yy - px(18), left, right) } }
             prev?.points?.filter { kw(it) != null }?.maxByOrNull { kw(it)!! }?.let { p ->
                 xOf(p)?.takeIf(::inside)?.let { xx -> ink.chip(c, "Previous ${BarText.number(kw(p)!!)} kW", xx + px(40), y(kw(p)!!) + px(58), left, right) }
             }
@@ -766,19 +768,15 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             }
         }
 
-        /** Live drive: the newest sample's dot with its kW beside it, big, green for regen and red for power (owner, 12/8). */
+        /** Live drive: the newest sample's dot, and its kW big at the top right above the graph, green for regen and red
+         *  for power, so it never covers the line (owner, 12/8). */
         private fun liveNow(c: Canvas, s: EnergySession, y: (Float) -> Float) {
             val p = s.points.lastOrNull { kw(it) != null } ?: return
-            val v = kw(p)!!; val x = xOf(p) ?: return; val yy = y(v)
-            val color = if (v < 0) GREEN else RED
-            ink.dot(c, x, yy, color)
-            val size = 64f
-            val ty = (yy + px(size * .35f)).coerceIn(top + px(size), powerBottom - px(8))
-            val label = "${if (v < 0) "−" else "+"}${BarText.number(abs(v))} kW"
-            ink.reset(0xE6000000.toInt(), Paint.Style.STROKE, px(8).toFloat())  // a dark halo so it reads over the fill
-            paint.typeface = Fonts.of(context, Fonts.MEDIUM); paint.textSize = px(size).toFloat(); paint.textAlign = Paint.Align.RIGHT
-            c.drawText(label, x - px(24), ty, paint)
-            ink.text(c, label, x - px(24), ty, size, color, Paint.Align.RIGHT, weight = Fonts.MEDIUM)
+            val v = kw(p)!!; val x = xOf(p) ?: return
+            val n = BarText.number(abs(v))
+            val color = if (n == "0") MUTED else if (v < 0) GREEN else RED  // rounds to 0: plain grey "0 kW", no sign
+            ink.dot(c, x, y(v), color)
+            ink.text(c, "${if (n == "0") "" else if (v < 0) "−" else "+"}$n kW", right, top - px(14), LIVE_NOW, color, Paint.Align.RIGHT, weight = Fonts.MEDIUM)
         }
 
         /** The finger's line, dots on each curve, and a box with the numbers that follows it. */
@@ -830,7 +828,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             cursor = point.ms; updateCharts()
         }
         override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (chosen == null) return false
+            if (chosen == null || live) return false  // live drive has no cursor or zoom, so a touch must not bring up Reset zoom
             pinch.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { multi = false; parent?.requestDisallowInterceptTouchEvent(true); inspect(event.x) }
@@ -844,11 +842,13 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
         override fun performClick(): Boolean { super.performClick(); return true }
         override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
             super.onInitializeAccessibilityNodeInfo(info)
+            if (live) return
             info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
             info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
         }
         override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
             if (action != AccessibilityNodeInfo.ACTION_SCROLL_FORWARD && action != AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) return super.performAccessibilityAction(action, arguments)
+            if (live) return false
             val points = chosen?.points?.filter(::shown).orEmpty()
             if (points.isEmpty()) return false
             val index = points.indices.minByOrNull { abs(points[it].ms - (cursor ?: 0)) } ?: 0
@@ -905,7 +905,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             ink.card(c, px(2).toFloat(), cardTop, width - px(2).toFloat(), cardBottom)
             ink.text(c, "Efficiency", px(26).toFloat(), cardTop + px(46), 30f, weight = Fonts.MEDIUM)
             legend(c, px(26) + ink.width("Efficiency", 30f) + px(56), cardTop + px(46),
-                listOf("${unit()} per drive" to 0, "5-drive trend" to 1, "Avg" to 2))
+                listOf("${unit()} per drive" to 0, "Trend (up to 5 drives)" to 1, "Avg" to 2))
             ink.well(c, left, effTop, right, effBottom); ink.well(c, left, tempTop, right, tempBottom)
             // mi/kWh scale: steps of 0.5 (1 for km/kWh), headroom above the best drive
             val step = if (miles()) .5f else 1f
@@ -926,7 +926,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
                 c.drawRect(x - w / 2, top, x + w / 2, effBottom, paint)
                 ink.reset(if (on) RED else 0xC0D2D5D8.toInt(), Paint.Style.STROKE, px(2).toFloat()); c.drawLine(x - w / 2, top, x + w / 2, top, paint)
             }
-            curve(Efficiency.trend(list).mapIndexed { i, v -> xAt(i) to y(v) })
+            curve(Efficiency.trend(list, miles()).mapIndexed { i, v -> xAt(i) to y(v) })
             ink.glow(c, path, WHITE, 3.5f, 0xCCFFFFFF.toInt())
             avg?.let { a ->
                 ink.reset(0xFFC9CED2.toInt(), Paint.Style.STROKE, px(1.5f).toFloat()); paint.pathEffect = ink.dash; c.drawLine(left, y(a), right, y(a), paint)
@@ -953,7 +953,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             val cells = listOf("Last ${list.size} drive${if (list.size == 1) "" else "s"}" to "${clock(first, "MMM d")} – ${list.last().session.start.let { if (at(it).toLocalDate() == LocalDate.now(ZoneId.systemDefault())) "Today" else clock(it, "MMM d") }}",
                 "Average" to "${avg?.let { one(it.toDouble()) } ?: "—"} ${unit()}", "Best" to "${one(best.toDouble())} ${unit()}",
                 "Worst" to "${one(worst.toDouble())} ${unit()}", "Distance" to "${dist.roundToInt()} ${if (miles()) "mi" else "km"}",
-                "Energy used" to "${list.sumOf { it.session.net }.roundToInt()} kWh")
+                "Net energy" to "${list.sumOf { it.session.net }.roundToInt()} kWh")  // used minus regen, what mi/kWh is from
             val cw = (width - px(4)) / cells.size.toFloat()
             cells.forEachIndexed { i, (name, value) ->
                 val x = px(4) + i * cw + if (i == 0) 0 else px(22)
@@ -989,13 +989,19 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             }
         }
 
+        /** 10–95 °F (−12–35 °C), widened in steps of 5° to fit the coldest and hottest drive, so none is drawn on the edge. */
+        private fun tempRange(list: List<Efficiency.Drive>): Pair<Float, Float> {
+            val f = fahrenheit(); val shown = list.mapNotNull { it.session.outsideC?.let(::shownTemp) }
+            return min(if (f) 10f else -12f, floor((shown.minOrNull() ?: 99f) / 5) * 5) to max(if (f) 95f else 35f, ceil((shown.maxOrNull() ?: -99f) / 5) * 5)
+        }
+
         /** Outside temperature at the start of each drive, like the drive report's speed graph. Drives saved before it was kept leave a gap. */
         private fun temperature(c: Canvas, list: List<Efficiency.Drive>) {
             val f = fahrenheit()
             ink.text(c, "Outside temperature", px(26).toFloat(), tempTop - px(24), 30f, weight = Fonts.MEDIUM)
             legend(c, px(26) + ink.width("Outside temperature", 30f) + px(56), tempTop - px(24), listOf("${if (f) "°F" else "°C"} when each drive started" to 1))
-            val lo = if (f) 10f else -12f; val hi = if (f) 95f else 35f
-            fun ty(v: Float) = tempBottom - (v.coerceIn(lo, hi) - lo) / (hi - lo) * (tempBottom - tempTop)
+            val (lo, hi) = tempRange(list)
+            fun ty(v: Float) = tempBottom - (v - lo) / (hi - lo) * (tempBottom - tempTop)
             for (v in if (f) listOf(32, 60, 90) else listOf(0, 15, 30)) {
                 ink.reset(0xFF262B2F.toInt(), Paint.Style.STROKE, px(1).coerceAtLeast(1).toFloat()); c.drawLine(left, ty(v.toFloat()), right, ty(v.toFloat()), paint)
                 ink.text(c, "$v°", left - px(14), ty(v.toFloat()) + px(8), 22f, 0xFFB8BEC2.toInt(), Paint.Align.RIGHT)
@@ -1033,8 +1039,8 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             ink.reset(WHITE, Paint.Style.STROKE, px(2).toFloat()); c.drawLine(cx, effTop, cx, tempBottom, paint)
             ink.dot(c, cx, y(d.perKwh), RED)
             val f = fahrenheit()
-            s.outsideC?.let { t -> val lo = if (f) 10f else -12f; val hi = if (f) 95f else 35f
-                ink.dot(c, cx, tempBottom - (shownTemp(t).coerceIn(lo, hi) - lo) / (hi - lo) * (tempBottom - tempTop)) }
+            s.outsideC?.let { t -> val (lo, hi) = tempRange(list)
+                ink.dot(c, cx, tempBottom - (shownTemp(t) - lo) / (hi - lo) * (tempBottom - tempTop)) }
             val rows = listOf(Triple("Efficiency", "${one(d.perKwh.toDouble())} ${unit()}", RED),
                 Triple("Outside", s.outsideC?.let { "${shownTemp(it).roundToInt()}°${if (f) "F" else "C"}" } ?: "—", WHITE),
                 Triple("Distance", distance(s), WHITE), Triple("Avg speed", mph(s.avgSpeed), WHITE))
@@ -1101,14 +1107,29 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             return true
         }
         override fun performClick(): Boolean { super.performClick(); return true }
-        override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-            val i = effDrives.indexOfFirst { it.session.id == effPick }
-            return when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_LEFT -> { effDrives.getOrNull(i - 1)?.let { effPick = it.session.id; describe(); invalidate() }; true }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> { effDrives.getOrNull(i + 1)?.let { effPick = it.session.id; describe(); invalidate() }; true }
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { effPick?.let(::openDrive); true }
-                else -> super.onKeyDown(keyCode, event)
-            }
+        /** Picks the drive [by] bars over; with none picked yet, the first or last. */
+        private fun step(by: Int): Boolean {
+            val i = effDrives.indexOfFirst { it.session.id == effPick }.let { if (it < 0 && by < 0) effDrives.size else it }
+            effDrives.getOrNull(i + by)?.let { effPick = it.session.id; describe(); invalidate() }; return true
+        }
+        override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> step(-1)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> step(1)
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { effPick?.let(::openDrive); true }
+            else -> super.onKeyDown(keyCode, event)
+        }
+        // TalkBack: swipe-scroll picks a drive, double tap opens it, like left, right and select.
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            if (contentDescription == null) contentDescription = "Efficiency by drive. Scroll to pick a drive."
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+        }
+        override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean = when (action) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> step(1).also { announceForAccessibility(contentDescription) }
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> step(-1).also { announceForAccessibility(contentDescription) }
+            AccessibilityNodeInfo.ACTION_CLICK -> effPick?.let { openDrive(it); true } ?: super.performAccessibilityAction(action, arguments)
+            else -> super.performAccessibilityAction(action, arguments)
         }
     }
 
@@ -1122,7 +1143,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             super.onDraw(c)
             ink.card(c, px(2).toFloat(), px(2).toFloat(), width - px(2).toFloat(), height - px(4).toFloat(), px(14).toFloat())
             val kw = BridgeService.latestTruck.rateMw?.takeIf { it.isFinite() }?.div(1_000_000f)
-            ink.text(c, "Live meter   ·   ${when { kw == null -> "no reading"; kw < 0 -> "charging the battery"; else -> "using power" }}",
+            ink.text(c, "Live meter   ·   ${when { kw == null -> "no reading"; BarText.number(abs(kw)) == "0" -> "no power flow"; kw < 0 -> "charging the battery"; else -> "using power" }}",
                 px(26).toFloat(), px(38).toFloat(), 22f, MUTED)
             val l = px(96).toFloat(); val r = width - px(96).toFloat(); val t = px(100).toFloat(); val b = height - px(34).toFloat()
             ink.well(c, l, t, r, b)
@@ -1139,8 +1160,9 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
                 x += step
             }
             ink.reset(WHITE); c.drawRect(zero - px(3) / 2f, t - px(4), zero + px(3) / 2f, b + px(4), paint)
-            // This drive's peaks so far: a red tick at the most power, a green one at the most regen (owner, 12/8).
-            val (peakRegen, peakPower) = livePeaks(chosen?.points.orEmpty().mapNotNull { it.kw } + listOfNotNull(kw))
+            // This drive's peaks so far: a red tick at the most power, a green one at the most regen (owner, 12/8). The plot
+            // points keep only some readings, so the drive's own peaks (from every reading) come along with them.
+            val (peakRegen, peakPower) = livePeaks(chosen, kw)
             peakRegen?.let { tick(c, it, GREEN, l, r, t, b, zero) }
             peakPower?.let { tick(c, it, RED, l, r, t, b, zero) }
             ink.text(c, "−250", l - px(14), b - px(8), 21f, MUTED, Paint.Align.RIGHT)
@@ -1158,8 +1180,7 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
             c.drawRect(x - px(5) / 2f, t - px(14), x + px(5) / 2f, t - px(2), paint)
             c.drawRect(x - px(5) / 2f, b + px(2), x + px(5) / 2f, b + px(14), paint)
             val label = "${if (v < 0) "−" else "+"}${BarText.number(abs(v))} kW"
-            val half = ink.width(label, 26f) / 2
-            val cx = if (v < 0) x.coerceIn(l + half, max(l + half, zero - px(8) - half)) else x.coerceIn(min(r - half, zero + px(8) + half), r - half)
+            val cx = peakLabelX(x, ink.width(label, 26f, Fonts.MEDIUM) / 2, l, r, zero, px(8).toFloat(), v < 0)
             ink.text(c, label, cx, t - px(22), 26f, color, Paint.Align.CENTER, weight = Fonts.MEDIUM)
         }
     }
@@ -1263,8 +1284,10 @@ class EnergyReport(context: Context, private val source: () -> List<EnergySessio
         const val GM_RED = 0xFFC62828.toInt()  // the weather card's picked day and Close
         const val GREEN = 0xFF72D65C.toInt()
         const val STRIP_H = 120
-        /** Live drive's meter: half again the strip's height (owner, 12/8). */
-        const val LIVE_METER_H = STRIP_H * 2  // room for the peak numbers above the bars
+        /** Live drive's meter: twice the strip's height, room for the peak numbers above the bars (owner, 12/8). */
+        const val LIVE_METER_H = STRIP_H * 2
+        /** Live drive's kW number, top right above the power graph. */
+        const val LIVE_NOW = 64f
         const val SPEED_GAP = 72  // room for the speed graph's title row
         const val SHORT_METERS = 160.9344  // 0.1 mi
         /** Pinching stops at 25 times. */
@@ -1278,10 +1301,19 @@ internal fun liveMeterAt(kw: Float): Float {
     return (if (kw < 0) zero * (1 + kw / 250f) else zero + (1 - zero) * kw / 570f).coerceIn(0f, 1f)
 }
 
-/** The live meter's peak ticks from this drive's kW readings: (most regen, below zero; most power, above zero), each null until there is one. */
-/** Live drive's graph starts at the drive's start and fills up to 30 minutes, then keeps the last 30 (owner, 12/8). */
+/** Live drive's graph starts at the drive's start and fills up to 30 minutes, then keeps the last 30 (owner, 12/11; was 10). */
 internal fun liveStart(spanMs: Long): Float = max(0f, 1f - LIVE_WINDOW_MS / spanMs.coerceAtLeast(1).toFloat())
 internal const val LIVE_WINDOW_MS = 30 * 60_000f
+
+/** Where a peak's number is centered: over its tick at [x], but inside the meter [l]..[r] and at least [gap] from [zero]
+ *  on its own side (regen left, power right). [half] is half the number's width. */
+internal fun peakLabelX(x: Float, half: Float, l: Float, r: Float, zero: Float, gap: Float, regen: Boolean): Float =
+    if (regen) x.coerceIn(l + half, max(l + half, zero - gap - half)) else x.coerceIn(min(r - half, zero + gap + half), r - half)
+
+/** The live meter's peak ticks from this drive's kW readings: (most regen, below zero; most power, above zero), each null until there is one. */
+/** [s]'s peaks with the live [kw]: its plot points plus its own peaks, which saw every reading the points dropped. */
+internal fun livePeaks(s: EnergySession?, kw: Float?) =
+    livePeaks(s?.let { d -> d.points.mapNotNull { it.kw } + listOfNotNull(d.peakKw, d.peakRegenKw) }.orEmpty() + listOfNotNull(kw))
 
 internal fun livePeaks(kw: List<Float>): Pair<Float?, Float?> {
     val ok = kw.filter { it.isFinite() }

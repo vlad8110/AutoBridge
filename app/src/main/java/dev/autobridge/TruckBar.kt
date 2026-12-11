@@ -135,7 +135,9 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
     private val sierra = !Settings.silverado(context)
     /** When the open-port alert began; in Park it waits 15 s, the time it takes to plug the cable in (owner, 12/8). */
     private var portOpenAt = 0L
-    private fun portShown() = BarText.portAlert(truck) && (truck.gear != 4 || SystemClock.uptimeMillis() - portOpenAt >= 15_000)
+    /** Rain, snow or a storm's flash animate the temperature tile; otherwise it redraws only with new readings. */
+    private fun falling() = weather?.let { Weather.kind(it.code) in listOf("rain", "snow") || it.code in 95..99 } == true
+    private fun portShown() = BarText.portAlert(truck) && (truck.gear?.let { it != 4 } == true || SystemClock.uptimeMillis() - portOpenAt >= 15_000)  // gear not known yet: wait as in Park
     private fun dogHold() = sierra && truck.gear == 4 && !gearTrip.closes
     private fun meterTaps() = truck.gear == 4 || meter.closes || sierra
     private fun reportKind() = if (truck.charging) EnergyKind.CHARGE else reports.lastOrNull()?.kind ?: EnergyKind.DRIVE
@@ -148,9 +150,9 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
                     Weather.refresh(context)
                     show(truck)
                     updatedAt = now
-                } else { outside.invalidate(); if (truck.charging || BarText.portAlert(truck)) meter.invalidate() }
+                } else { if (falling()) outside.invalidate(); if (truck.charging || BarText.portAlert(truck)) meter.invalidate() }
             }
-            if (live) postDelayed(this, if (truck.charging || BarText.portAlert(truck) || weather?.let { Weather.kind(it.code) in listOf("rain", "snow") } == true) 80L else 1000L)
+            if (live) postDelayed(this, if (truck.charging || BarText.portAlert(truck) || falling()) 80L else 1000L)
         }
     }
 
@@ -349,8 +351,15 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
             path.reset(); path.moveTo(34f, 44f); path.lineTo(22f, 54f); path.lineTo(22f, 116f); path.lineTo(34f, 126f)
             c.drawPath(path, p); rect(c, 44f, 56f, 96f, 114f, 12f)
             fill(if (lit) red else border); c.drawCircle(58f, 74f, 4f, p); c.drawCircle(82f, 74f, 4f, p); c.drawCircle(70f, 98f, 4f, p)
-            text(c, "Port open", 120f, 82f, 40f, align = Paint.Align.LEFT, max = w - 140)
-            text(c, "Please close the charge port", 120f, 122f, 22f, MUTED, Paint.Align.LEFT, w - 140)
+            // Over an open card's Close: a small Close at the right end, so the tile still says what a tap does.
+            val room = if (closes) w - 260 else w - 140
+            text(c, "Port open", 120f, 82f, 40f, align = Paint.Align.LEFT, max = room)
+            text(c, "Please close the charge port", 120f, 122f, 22f, MUTED, Paint.Align.LEFT, room)
+            if (closes) {
+                val cx = w - 62
+                line(WHITE, 6f); path.reset(); path.moveTo(cx - 18, 60f); path.lineTo(cx, 78f); path.lineTo(cx + 18, 60f); c.drawPath(path, p)
+                text(c, "Close", cx, 116f, 24f, max = 100f)
+            }
         }
 
         /** A down arrow (the card goes down) over "Close". */

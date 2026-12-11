@@ -61,8 +61,20 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         notice = TruckDialog.show(this, "AutoBridge", text, ok = "OK", cancel = null) { notice = null; true }
     }
 
+    /** The screen size this activity was built for: the truck bar, cards and reports size themselves from it once. */
+    private var builtFor: List<Int> = emptyList()
+    private fun size(c: android.content.res.Configuration) = listOf(c.screenWidthDp, c.screenHeightDp, c.densityDpi)
+
+    // A size change (e.g. Play restarting the app mid-drive while the driver display had focus, 12/8: built for 2000x810)
+    // would leave the bar thin and the cards stretched until the next restart, so build again at the real size.
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (size(newConfig) != builtFor) recreate()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        builtFor = size(resources.configuration)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         surface = SurfaceView(this).apply { holder.addCallback(this@MainActivity) }

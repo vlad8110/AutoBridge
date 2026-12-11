@@ -116,6 +116,23 @@ class EnergyHistoryTest {
         assertEquals(h.sessions, EnergyHistory.decode(EnergyHistory.encode(h.sessions)))
     }
 
+    @Test fun drivePeaksKeepEveryReadingThatThePlotPointsDrop() {
+        val h = EnergyHistory()
+        h.record(drive, start)
+        h.record(drive.copy(rateMw = 200_000_000f), start + 1_200)   // +200 kW, then +20 kW in the same second:
+        h.record(drive.copy(rateMw = 20_000_000f), start + 1_700)    // the plot keeps only the +20
+        h.record(drive.copy(rateMw = -100_000_000f), start + 2_200)
+        h.record(drive.copy(rateMw = -10_000_000f), start + 2_700)
+        val s = h.sessions.single()
+        assertFalse(s.points.any { it.kw == 200f || it.kw == -100f })
+        assertEquals(200f, s.peakKw!!, 0f); assertEquals(-100f, s.peakRegenKw!!, 0f)
+        assertEquals(-100f to 200f, livePeaks(s, -10f))                     // the live meter's ticks stay at the real peaks
+        assertEquals(h.sessions, EnergyHistory.decode(EnergyHistory.encode(h.sessions)))  // kept across a restart
+        val old = EnergyHistory.decode(EnergyHistory.encode(h.sessions).replace(Regex(",?\"peakRegenKw\":[-0-9.E]+"), ""))
+        assertEquals(null, old.single().peakRegenKw)                         // drives saved before 0.8.77 still load
+        assertEquals(-10f to 200f, livePeaks(old.single(), null))            // and fall back to their points
+    }
+
     @Test fun longDriveBoundsPlotStorageWithoutLosingTotalsOrGaps() {
         val h = EnergyHistory(); h.record(drive, start)
         repeat(4000) { i -> h.record(drive, start + (i + 1) * 1000L + if (i >= 500) 180_000 else 0) }

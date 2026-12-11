@@ -8,6 +8,7 @@ import org.json.JSONObject
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 
 enum class EnergyKind { DRIVE, CHARGE }
 
@@ -22,6 +23,8 @@ data class EnergySession(
     val incomplete: Boolean = false, val step: Long = 1000,
     /** Outside temperature (°C) at the start, for the Efficiency tab; null for drives saved before it was kept. */
     val outsideC: Float? = null,
+    /** A drive's most regen (negative kW) from every reading, since the plot points keep only some; null before 0.8.77. */
+    val peakRegenKw: Float? = null,
 ) {
     val net get() = used - recovered
     val hasEnergy get() = powerMs > 0
@@ -115,6 +118,8 @@ class EnergyHistory(initial: List<EnergySession> = emptyList()) {
             meters = if (odo != null && origin != null) max(s.meters, (odo - origin) * 1000.0) else s.meters,
             peakKw = kw?.let { max(s.peakKw ?: 0f, if (s.kind == EnergyKind.CHARGE) max(0f, -it) else max(0f, it)) } ?: s.peakKw,
             peakSpeed = speed?.let { max(s.peakSpeed ?: 0f, it) } ?: s.peakSpeed,
+            // A drive saved before peakRegenKw existed starts from its points' most regen.
+            peakRegenKw = kw?.takeIf { s.kind == EnergyKind.DRIVE && it < 0 }?.let { min(s.peakRegenKw ?: s.points.mapNotNull { p -> p.kw }.minOrNull()?.coerceAtMost(0f) ?: 0f, it) } ?: s.peakRegenKw,
         ), EnergyPoint((now - s.start).coerceAtLeast(0), kw, speed, pct))
     }
 
@@ -150,7 +155,7 @@ class EnergyHistory(initial: List<EnergySession> = emptyList()) {
                 put("id", s.id); put("kind", s.kind.name); put("start", s.start); put("end", s.end); put("active", s.active)
                 put("used", s.used); put("recovered", s.recovered); put("meters", s.meters); put("speedMeters", s.speedMeters)
                 put("speedMs", s.speedMs); put("powerMs", s.powerMs); put("peakKw", s.peakKw); put("peakSpeed", s.peakSpeed)
-                put("firstWh", s.firstWh); put("lastWh", s.lastWh); put("startOdo", s.startOdo); put("incomplete", s.incomplete); put("step", s.step); s.outsideC?.let { put("outsideC", it.toDouble()) }
+                put("firstWh", s.firstWh); put("lastWh", s.lastWh); put("startOdo", s.startOdo); put("incomplete", s.incomplete); put("step", s.step); s.outsideC?.let { put("outsideC", it.toDouble()) }; s.peakRegenKw?.let { put("peakRegenKw", it.toDouble()) }
                 put("points", JSONArray().apply { s.points.forEach { p -> put(JSONArray().put(p.ms).put(p.kw).put(p.speed).put(p.percent).put(p.gap)) } })
             }) }
         }).toString()
@@ -168,7 +173,7 @@ class EnergyHistory(initial: List<EnergySession> = emptyList()) {
                 }
                 EnergySession(o.getLong("id"), EnergyKind.valueOf(o.getString("kind")), o.getLong("start"), o.getLong("end"), o.getBoolean("active"), points,
                     o.getDouble("used"), o.getDouble("recovered"), o.getDouble("meters"), o.getDouble("speedMeters"), o.getLong("speedMs"), o.getLong("powerMs"),
-                    o.f("peakKw"), o.f("peakSpeed"), o.f("firstWh"), o.f("lastWh"), o.f("startOdo"), o.getBoolean("incomplete"), o.getLong("step"), o.f("outsideC"))
+                    o.f("peakKw"), o.f("peakSpeed"), o.f("firstWh"), o.f("lastWh"), o.f("startOdo"), o.getBoolean("incomplete"), o.getLong("step"), o.f("outsideC"), o.f("peakRegenKw"))
                     .also { s ->
                         require(s.id > 0 && s.start > 0 && s.end >= s.start && s.step > 0)
                         require(listOf(s.used, s.recovered, s.meters, s.speedMeters).all { it.isFinite() && it >= 0 })
