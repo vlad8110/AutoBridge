@@ -106,13 +106,15 @@ object BarText {
     fun number(kw: Float): String = if (kw >= 10) "${kw.roundToInt()}" else String.format(java.util.Locale.US, "%.1f", kw).removeSuffix(".0")
 }
 
-/** The approved black/gray instrument strip. Only range, weather and EQ respond to taps. */
+/** The approved black/gray instrument strip. Range, weather, EQ and the meter respond to taps, the Park tile to a hold. */
 class TruckBar(context: Context, private val historySource: () -> List<EnergySession> = EnergyReports::sessions) : FrameLayout(context) {
     var onWeather: (() -> Unit)? = null
     var onEq: (() -> Unit)? = null
     /** Long press while the EQ tile is the Android Auto button: straight to the EQ. */
     var onEqHold: (() -> Unit)? = null
     var onReport: ((EnergyKind) -> Unit)? = null
+    /** The Park tile held, or tapped while it's dog mode's Close button. */
+    var onDog: (() -> Unit)? = null
     private var reports = emptyList<EnergySession>()
     private val barH = height(context)
     private var truck = Truck()
@@ -133,7 +135,10 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
     private val sierra = !Settings.silverado(context)
     /** When the open-port alert began; in Park it waits 15 s, the time it takes to plug the cable in (owner, 12/8). */
     private var portOpenAt = 0L
-    private fun portShown() = BarText.portAlert(truck) && (truck.gear != 4 || SystemClock.uptimeMillis() - portOpenAt >= 15_000)
+    /** Rain, snow or a storm's flash animate the temperature tile; otherwise it redraws only with new readings. */
+    private fun falling() = weather?.let { Weather.kind(it.code) in listOf("rain", "snow") || it.code in 95..99 } == true
+    private fun portShown() = BarText.portAlert(truck) && (truck.gear?.let { it != 4 } == true || SystemClock.uptimeMillis() - portOpenAt >= 15_000)  // gear not known yet: wait as in Park
+    private fun dogHold() = sierra && truck.gear == 4 && !gearTrip.closes
     private fun meterTaps() = truck.gear == 4 || meter.closes || sierra
     private fun reportKind() = if (truck.charging) EnergyKind.CHARGE else reports.lastOrNull()?.kind ?: EnergyKind.DRIVE
     private val tick = object : Runnable {
@@ -145,9 +150,9 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
                     Weather.refresh(context)
                     show(truck)
                     updatedAt = now
-                } else { outside.invalidate(); if (truck.charging || BarText.portAlert(truck)) meter.invalidate() }
+                } else { if (falling()) outside.invalidate(); if (truck.charging || BarText.portAlert(truck)) meter.invalidate() }
             }
-            if (live) postDelayed(this, if (truck.charging || BarText.portAlert(truck) || weather?.let { Weather.kind(it.code) in listOf("rain", "snow") } == true) 80L else 1000L)
+            if (live) postDelayed(this, if (truck.charging || BarText.portAlert(truck) || falling()) 80L else 1000L)
         }
     }
 
@@ -169,6 +174,8 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
             }
         }
         // Park: the reports; driving: live drive (Sierra; the Silverado look keeps it display only).
+        gearTrip.setOnClickListener { if (gearTrip.closes) onDog?.invoke() }
+        gearTrip.setOnLongClickListener { dogHold().also { if (it) onDog?.invoke() } }
         meter.setOnClickListener { if (meterTaps()) onReport?.invoke(reportKind()) }
         show(truck)
     }
@@ -215,12 +222,14 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
         portOpenAt = if (!BarText.portAlert(t)) 0L else portOpenAt.takeIf { it != 0L } ?: SystemClock.uptimeMillis()
         reports = history
         meter.isClickable = meterTaps()
+        gearTrip.isClickable = gearTrip.closes; gearTrip.isLongClickable = dogHold()
         val miles = t.miles ?: Truck.localeMiles()
         val trip = Trip.now; val meters = trip.meters(t.odometerKm)
         efficiency = Trip.perKwh(trip.usedWh, meters, miles)?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "—"
         distance = CardText.trip(meters, miles).removePrefix("Trip ")
         gearTrip.contentDescription = "${b.gearWord}, ${if (b.showSpeed) "${b.mid} ${b.midUnit}, " else ""}" +
-            "trip $distance, $efficiency ${if (miles) "mi/kWh" else "km/kWh"}${if (b.brakeOn) ", parking brake on" else ""}. Display only"
+            "trip $distance, $efficiency ${if (miles) "mi/kWh" else "km/kWh"}${if (b.brakeOn) ", parking brake on" else ""}. ${if (dogHold()) "Hold for dog mode" else "Display only"}"
+        if (gearTrip.closes) gearTrip.contentDescription = "Close dog mode"
         range.contentDescription = "Range ${b.range} ${b.rangeUnit}, battery ${b.percent} percent. Shows the driver map"
         val c = temperature()
         outside.contentDescription = "${c?.let { "Outside ${Weather.temp(it, fahrenheit())} degrees ${if (fahrenheit()) "Fahrenheit" else "Celsius"}" } ?: "Outside temperature unavailable"}" +
@@ -239,17 +248,19 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
         if (outside.closes) outside.contentDescription = "Close the weather"
         if (eq.home) eq.contentDescription = "Android Auto: closes this and goes back to Android Auto" + if (eqOpen) "" else ". Hold for the equalizer"
         // Called on every truck event and each second: redraw only when something shown changed (animations drive themselves).
-        val shown = listOf(t, b, weather, eqOn, efficiency, distance, reports.lastOrNull(), meter.closes, outside.closes, eq.home, eqOpen, portShown())
+        val shown = listOf(t, b, weather, eqOn, efficiency, distance, reports.lastOrNull(), gearTrip.closes, meter.closes, outside.closes, eq.home, eqOpen, portShown())
         if (shown != lastShown) { lastShown = shown; tiles.forEach { it.invalidate() } }
     }
     private var lastShown: List<Any?>? = null
 
     /** The tile that opened a card turns into that card's close button while it's up, and with any card up (settings and
      *  the EQ too) the EQ tile is the way back to Android Auto (owner, 12/8). */
-    fun cardsOpen(report: Boolean, weather: Boolean, settings: Boolean, eqShown: Boolean = false) {
-        val home = report || weather || settings
-        if (meter.closes == report && outside.closes == weather && eq.home == home && eqOpen == eqShown) return
-        meter.closes = report; outside.closes = weather; eq.home = home; eqOpen = eqShown; eq.isLongClickable = home && !eqShown
+    fun cardsOpen(report: Boolean, weather: Boolean, settings: Boolean, eqShown: Boolean = false, dog: Boolean = false, dogSign: Boolean = false) {
+        val home = report || weather || settings || dog
+        // The sign is up: a paw on the bar can't swap it for another card, so only Close works.
+        tiles.forEach { if (it !== gearTrip && it.isEnabled == dogSign) { it.isEnabled = !dogSign; it.isPressed = false } }
+        if (gearTrip.closes == dog && meter.closes == report && outside.closes == weather && eq.home == home && eqOpen == eqShown) return
+        gearTrip.closes = dog; meter.closes = report; outside.closes = weather; eq.home = home; eqOpen = eqShown; eq.isLongClickable = home && !eqShown
         show(truck)
     }
     /** The EQ page is up: the Android Auto tile drops "Hold for EQ" and its long press. */
@@ -277,7 +288,7 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
         var home = false
         init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES }
         /** Dims under the finger, so a tap shows before the card does (no second tap that closes it again). */
-        override fun setPressed(pressed: Boolean) { super.setPressed(pressed); alpha = if (pressed) 0.55f else 1f }
+        override fun setPressed(pressed: Boolean) { super.setPressed(pressed); alpha = if (pressed) 0.55f else if (isEnabled) 1f else 0.35f }
         private fun line(color: Int, stroke: Float = 2f) {
             p.color = color; p.style = Paint.Style.STROKE; p.strokeWidth = stroke; p.strokeCap = Paint.Cap.ROUND; p.shader = null
         }
@@ -340,8 +351,15 @@ class TruckBar(context: Context, private val historySource: () -> List<EnergySes
             path.reset(); path.moveTo(34f, 44f); path.lineTo(22f, 54f); path.lineTo(22f, 116f); path.lineTo(34f, 126f)
             c.drawPath(path, p); rect(c, 44f, 56f, 96f, 114f, 12f)
             fill(if (lit) red else border); c.drawCircle(58f, 74f, 4f, p); c.drawCircle(82f, 74f, 4f, p); c.drawCircle(70f, 98f, 4f, p)
-            text(c, "Port open", 120f, 82f, 40f, align = Paint.Align.LEFT, max = w - 140)
-            text(c, "Please close the charge port", 120f, 122f, 22f, MUTED, Paint.Align.LEFT, w - 140)
+            // Over an open card's Close: a small Close at the right end, so the tile still says what a tap does.
+            val room = if (closes) w - 260 else w - 140
+            text(c, "Port open", 120f, 82f, 40f, align = Paint.Align.LEFT, max = room)
+            text(c, "Please close the charge port", 120f, 122f, 22f, MUTED, Paint.Align.LEFT, room)
+            if (closes) {
+                val cx = w - 62
+                line(WHITE, 6f); path.reset(); path.moveTo(cx - 18, 60f); path.lineTo(cx, 78f); path.lineTo(cx + 18, 60f); c.drawPath(path, p)
+                text(c, "Close", cx, 116f, 24f, max = 100f)
+            }
         }
 
         /** A down arrow (the card goes down) over "Close". */

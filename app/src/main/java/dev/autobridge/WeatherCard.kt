@@ -42,9 +42,10 @@ import kotlin.math.tan
  * and scaled to the screen.
  */
 class WeatherCard(c: Context) : FrameLayout(c) {
+    private val sierra = !Settings.silverado(c)
     // Fits a portrait screen too; on the Sierra the height above the truck bar decides (the card sits above it, owner 12/7).
     private val s = resources.displayMetrics.let {
-        val bar = if (Settings.silverado(c)) 0 else TruckBar.height(c)
+        val bar = if (sierra) TruckBar.height(c) else 0
         minOf((it.heightPixels - bar) / 986f, it.widthPixels / 1006f)
     }
     private fun px(v: Number) = (v.toFloat() * s).roundToInt()
@@ -101,7 +102,7 @@ class WeatherCard(c: Context) : FrameLayout(c) {
     private inner class Hour {
         val label = text(14, SOFT); val icon = text(24, WHITE); val pop = text(14, BLUE); val temp = text(22, WHITE)
         val view = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = box(TILE, 12)
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = box(TILE, 12); setPadding(0, px(5), 0, px(5))
             listOf(label, icon, pop, temp).forEachIndexed { i, v -> addView(v, lp(-2, -2).apply { if (i > 0) topMargin = px(8) }) }
         }
     }
@@ -134,14 +135,15 @@ class WeatherCard(c: Context) : FrameLayout(c) {
             addView(LinearLayout(context).apply {
                 addView(left(), lp(330, -1))
                 addView(mapBox(), weight(12))
-            }, lp(-1, 456))
-            addView(hourly(), weight(12, vertical = true))
+            }, if (sierra) LinearLayout.LayoutParams(-1, 0, 1f) else lp(-1, 456))
+            // Sierra: the hours are only as tall as they need, and the cards above take the rest (owner, 12/10).
+            addView(hourly(), if (sierra) lp(-1, -2).apply { topMargin = px(12) } else weight(12, vertical = true))
             addView(LinearLayout(context).apply {
                 // Close is a plain ✕ on the left, the driver's side of the Sierra's screen, in line with the days.
                 addView(closeX.apply {
                     text = "✕"; gravity = Gravity.CENTER; contentDescription = "Close"; background = box(0x26C62828, 12, RED)
                     setOnClickListener { close() }
-                    if (!Settings.silverado(context)) visibility = GONE  // Sierra: the truck bar's temperature tile closes it (owner, 12/8)
+                    if (sierra) visibility = GONE  // Sierra: the truck bar's temperature tile closes it (owner, 12/8)
                 }, lp(58, -1))
                 tabs.forEach { t -> addView(t.view.apply { setOnClickListener { sel = tabs.indexOf(t); show() } }, weight(8)) }
             }, lp(-1, 58).apply { topMargin = px(12) })
@@ -172,7 +174,7 @@ class WeatherCard(c: Context) : FrameLayout(c) {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.END
                 addView(heroCond); addView(heroSub, lp(-2, -2).apply { topMargin = px(4) })
             }, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(16), px(16)) })
-        }, lp(-1, 220))
+        }, LinearLayout.LayoutParams(-1, 0, 220f))  // shares the height with the tiles: 220 to 97 each
         for (row in 0..1) addView(LinearLayout(context).apply {
             for (k in 0..2) addView(LinearLayout(context).apply {
                 // Label and value both centered across the whole tile, clear of its edges (the label sat on the left edge, 12/5).
@@ -183,7 +185,7 @@ class WeatherCard(c: Context) : FrameLayout(c) {
                     setAutoSizeTextTypeUniformWithConfiguration(px(11), px(17), 1, TypedValue.COMPLEX_UNIT_PX)  // "30.09 inHg" fits
                 }, lp(-1, 22).apply { topMargin = px(6) })
             }, weight(if (k > 0) 8 else 0))
-        }, weight(if (row == 0) 10 else 8, vertical = true))
+        }, LinearLayout.LayoutParams(-1, 0, 97f).apply { topMargin = px(if (row == 0) 10 else 8) })
     }
 
     /** The full width along the bottom: more hours, and a wider graph with each hour's sky behind it. */
@@ -193,7 +195,7 @@ class WeatherCard(c: Context) : FrameLayout(c) {
         addView(chart.apply { background = box(0, 12, EDGE); clipToOutline = true }, lp(-1, 170).apply { topMargin = px(10) })
         addView(LinearLayout(context).apply {
             hourCols.forEachIndexed { i, h -> addView(h.view, weight(if (i > 0) 6 else 0)) }
-        }, weight(10, vertical = true))
+        }, if (sierra) lp(-1, -2).apply { topMargin = px(10) } else weight(10, vertical = true))
     }
 
     private fun mapBox() = FrameLayout(context).apply {
