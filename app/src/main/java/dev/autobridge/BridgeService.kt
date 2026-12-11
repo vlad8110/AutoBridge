@@ -817,6 +817,7 @@ class BridgeService : Service() {
             VehiclePropertyIds.EV_CHARGE_STATE -> truck.copy(chargeState = null)
             VehiclePropertyIds.EV_CHARGE_PORT_CONNECTED -> truck.copy(portConnected = null)
             VehiclePropertyIds.PERF_ODOMETER -> truck.copy(odometerKm = null)
+            VehiclePropertyIds.IGNITION_STATE -> truck.copy(ignition = null)
             else -> return
         }
         latestTruck = truck; EnergyReports.record(truck)
@@ -849,7 +850,7 @@ class BridgeService : Service() {
                         if (g != null) Trip.update(save = true) { Trip.gear(it, g == 0x4, System.currentTimeMillis(), truck.odometerKm) }
                     }.let { truck.copy(gear = it) }
                     VehiclePropertyIds.PARKING_BRAKE_ON -> truck.copy(parkingBrake = x as? Boolean)
-                    VehiclePropertyIds.IGNITION_STATE -> truck.also { if (Trip.isOff(x as? Int)) Trip.update(save = true, Trip::off) }
+                    VehiclePropertyIds.IGNITION_STATE -> (x as? Int).also { if (Trip.isOff(it)) Trip.update(save = true, Trip::off) }.let { truck.copy(ignition = it) }
                     // This trip's energy: what left the battery, by the truck's own kWh reading (matches GM's Current Trip).
                     VehiclePropertyIds.EV_BATTERY_LEVEL -> (x as? Float).also { wh ->
                         Trip.update { Trip.battery(it, truck.batteryWh, wh, truck.charging) }
@@ -1048,6 +1049,14 @@ class Settings(private val context: Context) {
     /** The owner's saved EQs (EQ 1..3 on the EQ page), as [Equalizer.encode]; null while empty. */
     fun eqSlot(n: Int): String? = p.getString("eqSlot$n", null)
     fun setEqSlot(n: Int, gains: String) = p.edit().putString("eqSlot$n", gains).apply()
+
+    /** Dog mode: when the owner left and said they'd be back (0 = off), the climate temperature they set, and their number. */
+    val dogLeft: Long get() = p.getLong("dogLeft", 0)
+    val dogBack: Long get() = p.getLong("dogBack", 0)
+    fun setDog(left: Long, back: Long) = p.edit().putLong("dogLeft", left).putLong("dogBack", back).commit()
+    fun dogTemp(f: Boolean): Int = if (f) p.getInt("dogF", 70) else p.getInt("dogC", 21)
+    fun setDogTemp(f: Boolean, v: Int) = if (f) p.edit().putInt("dogF", v.coerceIn(60, 80)).apply() else p.edit().putInt("dogC", v.coerceIn(16, 27)).apply()
+    var dogPhone: String get() = p.getString("dogPhone", "") ?: ""; set(v) = p.edit().putString("dogPhone", v).apply()
 
     /** This truck's pairing code, made once and kept (settings page; typed into AutoBridge Phone). */
     val pairCode: String get() = p.getString("pairCode", null) ?: synchronized(Settings::class.java) {

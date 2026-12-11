@@ -23,6 +23,7 @@ data class Truck(
     val odometerKm: Float? = null,       // for the trip on the driver display's card
     val outsideC: Float? = null,        // the truck's exterior temperature, always Celsius in the vehicle API
     val fahrenheit: Boolean? = null,    // independent of the truck's distance unit
+    val ignition: Int? = null,          // android.car.VehicleIgnitionState; Trip.isOff reads it
 ) {
     /** A wake is not a new reading. Keep only static units/capacity until the car is queried again. */
     fun afterSleep() = Truck(capacityWh = capacityWh, miles = miles, fahrenheit = fahrenheit)

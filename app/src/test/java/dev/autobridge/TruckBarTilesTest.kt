@@ -26,17 +26,18 @@ class TruckBarTilesTest {
     private lateinit var meter: View
     private lateinit var outside: View
     private lateinit var eq: View
+    private lateinit var gear: View
 
     private fun setUp(make: String, truck: Truck) {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         activity.getSharedPreferences("autobridge", Context.MODE_PRIVATE).edit().clear().putString("make", make).commit()
         bar = TruckBar(activity).apply {
             onReport = { calls += "report" }; onWeather = { calls += "weather" }
-            onEq = { calls += "eq" }; onEqHold = { calls += "eqHold" }
+            onEq = { calls += "eq" }; onEqHold = { calls += "eqHold" }; onDog = { calls += "dog" }
         }
         // Tiles in bar order: gear/trip, EQ, meter, temperature, range.
         val row = bar.getChildAt(0) as ViewGroup
-        eq = row.getChildAt(1); meter = row.getChildAt(2); outside = row.getChildAt(3)
+        gear = row.getChildAt(0); eq = row.getChildAt(1); meter = row.getChildAt(2); outside = row.getChildAt(3)
         bar.show(truck, null, false, emptyList())
     }
     @After fun tearDown() { BridgeService.latestTruck = Truck() }
@@ -115,5 +116,26 @@ class TruckBarTilesTest {
         assertFalse(meter.isClickable)
         assertEquals(emptyList<String>(), tapThenHold(meter))
         assertTrue(meter.contentDescription.endsWith("Display only"))
+    }
+
+    @Test fun holdingParkOpensDogModeAndItsTileThenCloses() {
+        setUp("GMC", parked)
+        assertEquals(listOf("dog"), tapThenHold(gear)); assertFalse(gear.isClickable)  // the hold only; a tap does nothing
+        assertTrue(gear.contentDescription.endsWith("Hold for dog mode"))
+        bar.cardsOpen(report = false, weather = false, settings = false, dog = true)  // setup page: the other tiles still work
+        assertEquals("Close dog mode", gear.contentDescription); assertTrue(gear.isClickable); assertFalse(gear.isLongClickable)
+        assertEquals(listOf("dog"), tapThenHold(gear)); assertTrue(outside.isEnabled)
+        bar.cardsOpen(report = false, weather = false, settings = false, dog = true, dogSign = true)  // the sign: only Close works
+        assertTrue(gear.isEnabled); for (t in listOf(eq, meter, outside)) assertFalse(t.isEnabled)
+        bar.cardsOpen(report = false, weather = false, settings = false)
+        for (t in listOf(gear, eq, meter, outside)) { assertTrue(t.isEnabled); assertEquals(1f, t.alpha, 0f) }
+    }
+
+    @Test fun noDogModeWhileDrivingOrOnTheSilverado() {
+        for ((make, truck) in listOf("GMC" to driving, "GMC" to Truck(), "Chevrolet" to parked)) {
+            setUp(make, truck)
+            assertFalse(gear.isLongClickable); assertEquals(emptyList<String>(), tapThenHold(gear))
+            assertTrue(gear.contentDescription.endsWith("Display only"))
+        }
     }
 }
